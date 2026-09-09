@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { ensureDatabase, getRawDb } from "../../../../db";
 import { normalizeKey } from "../../../../lib/events";
+import { claimDailyProviderRequest, GOOGLE_PLACES_USAGE_ID } from "../../../../lib/provider-quota";
 
 const CACHE_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const OSM_PROVIDER_ID = "nominatim";
@@ -188,13 +189,15 @@ export async function GET(request: Request) {
       if (!(await claimProviderRequest(GOOGLE_PROVIDER_ID, 250, now))) {
         return Response.json({ error: "Restaurant search is busy. Wait a moment and try again." }, { status: 429 });
       }
-      try {
-        const languageCode = (request.headers.get("accept-language")?.split(",")[0]?.trim() || "en-AU").slice(0, 12);
-        const venues = await searchGoogle(query, languageCode, apiKey);
-        await storeVenues(cacheKey, venues, now);
-        return Response.json({ venues, provider: "google", cached: false });
-      } catch {
-        // Keep restaurant search working if Google is temporarily unavailable or the key is not ready yet.
+      if (await claimDailyProviderRequest(GOOGLE_PLACES_USAGE_ID, now)) {
+        try {
+          const languageCode = (request.headers.get("accept-language")?.split(",")[0]?.trim() || "en-AU").slice(0, 12);
+          const venues = await searchGoogle(query, languageCode, apiKey);
+          await storeVenues(cacheKey, venues, now);
+          return Response.json({ venues, provider: "google", cached: false });
+        } catch {
+          // Keep restaurant search working if Google is temporarily unavailable or the key is not ready yet.
+        }
       }
     }
 

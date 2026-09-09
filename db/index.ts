@@ -53,6 +53,11 @@ CREATE TABLE IF NOT EXISTS provider_state (
   id TEXT PRIMARY KEY,
   last_request_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS provider_daily_usage (
+  id TEXT PRIMARY KEY,
+  usage_date TEXT NOT NULL,
+  request_count INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL,

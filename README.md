@@ -88,7 +88,7 @@ Google Places is optional. The site continues to use OpenStreetMap until the sec
 4. In Cloudflare, open **Workers & Pages → tablechoice → Settings → Variables and Secrets**.
 5. Add an encrypted secret named `GOOGLE_MAPS_API_KEY`, paste the key as its value, then save and deploy.
 
-Never place the Google key in GitHub, `wrangler.jsonc`, client-side code, or a screenshot. TableChoice sends Google requests from the Worker, so visitors cannot read the key. Search asks Google for basic place data; the more detailed restaurant-website lookup happens only after an organiser chooses a result.
+Never place the Google key in GitHub, `wrangler.jsonc`, client-side code, or a screenshot. TableChoice sends Google requests from the Worker, so visitors cannot read the key. Search asks Google for basic place data; the more detailed restaurant-website lookup happens only after an organiser chooses a result. As an extra cost safeguard, TableChoice allows no more than 30 uncached Google Places requests per UTC day across search and details. Search automatically falls back to OpenStreetMap after that limit is reached.
 
 ## Local development
 

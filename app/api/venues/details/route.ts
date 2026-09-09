@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { ensureDatabase, getRawDb } from "../../../../db";
+import { claimDailyProviderRequest, GOOGLE_PLACES_USAGE_ID } from "../../../../lib/provider-quota";
 
 const CACHE_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -36,6 +37,13 @@ export async function GET(request: Request) {
     const cached = await db.prepare("SELECT response_json, cached_at FROM venue_cache WHERE query_key = ?").bind(cacheKey).first<{ response_json: string; cached_at: number }>();
     if (cached && now - Number(cached.cached_at) < CACHE_LIFETIME_MS) {
       return Response.json({ ...JSON.parse(cached.response_json), cached: true });
+    }
+
+    if (!(await claimDailyProviderRequest(GOOGLE_PLACES_USAGE_ID, now))) {
+      return Response.json(
+        { error: "Today's protected Google lookup limit has been reached. The restaurant is still selected; paste its official website or menu link below." },
+        { status: 429 },
+      );
     }
 
     const response = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(googleId)}`, {

@@ -41,6 +41,12 @@ export const providerState = sqliteTable("provider_state", {
   lastRequestAt: integer("last_request_at").notNull(),
 });
 
+export const providerDailyUsage = sqliteTable("provider_daily_usage", {
+  id: text("id").primaryKey(),
+  usageDate: text("usage_date").notNull(),
+  requestCount: integer("request_count").notNull().default(0),
+});
+
 export const users = sqliteTable(
   "users",
   {

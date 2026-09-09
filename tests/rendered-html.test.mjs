@@ -50,6 +50,8 @@ test("Cloudflare version has portable account security and no Sites-only sign-in
 test("Google Places stays server-side and uses a lower-cost two-step lookup", async () => {
   const searchSource = await readFile(new URL("../app/api/venues/search/route.ts", import.meta.url), "utf8");
   const detailsSource = await readFile(new URL("../app/api/venues/details/route.ts", import.meta.url), "utf8");
+  const quotaSource = await readFile(new URL("../lib/provider-quota.ts", import.meta.url), "utf8");
+  const dbSource = await readFile(new URL("../db/index.ts", import.meta.url), "utf8");
   const workerSource = await readFile(new URL("../worker/index.ts", import.meta.url), "utf8");
 
   assert.match(searchSource, /GOOGLE_MAPS_API_KEY/);
@@ -58,6 +60,10 @@ test("Google Places stays server-side and uses a lower-cost two-step lookup", as
   assert.doesNotMatch(searchSource, /places\.websiteUri/);
   assert.match(detailsSource, /websiteUri/);
   assert.match(detailsSource, /id,websiteUri,googleMapsUri/);
+  assert.match(searchSource, /claimDailyProviderRequest/);
+  assert.match(detailsSource, /claimDailyProviderRequest/);
+  assert.match(quotaSource, /GOOGLE_DAILY_REQUEST_LIMIT = 30/);
+  assert.match(dbSource, /provider_daily_usage/);
   assert.match(workerSource, /GOOGLE_MAPS_API_KEY\?: string/);
 });
 
