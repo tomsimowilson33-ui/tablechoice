@@ -1,6 +1,8 @@
 import { and, eq, gt } from "drizzle-orm";
+import { env } from "cloudflare:workers";
 import { cookies } from "next/headers";
 import { ensureDatabase, getDb, getRawDb } from "../db";
+import { PASSWORD_PROOF_VERSION } from "../lib/password-proof";
 import { sessions, users } from "../db/schema";
 
 export type AccountUser = {
@@ -11,15 +13,9 @@ export type AccountUser = {
 
 const SESSION_COOKIE = "tablechoice_session";
 const SESSION_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
-const PASSWORD_ITERATIONS = 310_000;
 
 function bytesToHex(bytes: Uint8Array) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function hexToBytes(value: string) {
-  if (!/^[0-9a-f]+$/i.test(value) || value.length % 2) throw new Error("Invalid encoded value.");
-  return new Uint8Array(value.match(/.{2}/g)!.map((pair) => Number.parseInt(pair, 16)));
 }
 
 function randomHex(length = 24) {
@@ -30,17 +26,29 @@ async function sha256(value: string) {
   return bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
 }
 
-async function derivePasswordHash(password: string, salt: string) {
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: hexToBytes(salt), iterations: PASSWORD_ITERATIONS }, key, 256);
-  return bytesToHex(new Uint8Array(bits));
-}
-
 function secureEqual(left: string, right: string) {
   if (left.length !== right.length) return false;
   let difference = 0;
   for (let index = 0; index < left.length; index += 1) difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
   return difference === 0;
+}
+
+function getAuthPepper() {
+  const pepper = (env as unknown as { AUTH_PEPPER?: string }).AUTH_PEPPER;
+  if (!pepper) throw new Error("Cloudflare secret `AUTH_PEPPER` is unavailable.");
+  return pepper;
+}
+
+async function hmacSha256(value: string) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(getAuthPepper()),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
+  return bytesToHex(new Uint8Array(signature));
 }
 
 export function normalizeEmail(value: string) {
@@ -51,8 +59,12 @@ export function validEmail(value: string) {
   return value.length <= 160 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
 
-export function validPassword(value: string) {
-  return value.length >= 10 && value.length <= 200;
+export function validPasswordProof(value: string) {
+  return /^[0-9a-f]{64}$/i.test(value);
+}
+
+export function validPasswordSalt(value: string) {
+  return /^[0-9a-f]{48}$/i.test(value);
 }
 
 export function sameOriginRequest(request: Request) {
@@ -60,12 +72,16 @@ export function sameOriginRequest(request: Request) {
   return Boolean(origin && origin === new URL(request.url).origin);
 }
 
-export async function hashPassword(password: string, salt = randomHex()) {
-  return { salt, hash: await derivePasswordHash(password, salt) };
+export async function hashPasswordProof(proof: string, salt: string) {
+  return hmacSha256(`${PASSWORD_PROOF_VERSION}\n${salt}\n${proof}`);
 }
 
-export async function verifyPassword(password: string, salt: string, expectedHash: string) {
-  return secureEqual(await derivePasswordHash(password, salt), expectedHash);
+export async function verifyPasswordProof(proof: string, salt: string, expectedHash: string) {
+  return secureEqual(await hashPasswordProof(proof, salt), expectedHash);
+}
+
+export async function fakePasswordSalt(email: string) {
+  return (await hmacSha256(`tablechoice-fake-salt\n${email}`)).slice(0, 48);
 }
 
 export async function getAccountUser(): Promise<AccountUser | null> {

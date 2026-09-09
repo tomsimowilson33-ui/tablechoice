@@ -13,6 +13,29 @@ async function json(response) {
   return body;
 }
 
+const PASSWORD_PROOF_ITERATIONS = 310_000;
+const PASSWORD_PROOF_VERSION = "pbkdf2-sha256-client-v1";
+
+function bytesToHex(bytes) {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function randomHex(length = 24) {
+  return bytesToHex(crypto.getRandomValues(new Uint8Array(length)));
+}
+
+async function passwordCredentials(password, salt = randomHex(), iterations = PASSWORD_PROOF_ITERATIONS, version = PASSWORD_PROOF_VERSION) {
+  assert.equal(iterations, PASSWORD_PROOF_ITERATIONS);
+  assert.equal(version, PASSWORD_PROOF_VERSION);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: new Uint8Array(salt.match(/.{2}/g).map((pair) => Number.parseInt(pair, 16))), iterations },
+    key,
+    256,
+  );
+  return { passwordProof: bytesToHex(new Uint8Array(bits)), passwordSalt: salt, passwordVersion: version };
+}
+
 test("built Worker completes the account, event and guest-order journey on D1", async () => {
   const mf = new Miniflare({
     compatibilityDate: "2026-05-22",
@@ -21,6 +44,7 @@ test("built Worker completes the account, event and guest-order journey on D1", 
     modulesRules: [{ type: "ESModule", include: ["**/*.js"] }],
     scriptPath: `${root}/dist/server/index.js`,
     d1Databases: { DB: "tablechoice-test" },
+    bindings: { AUTH_PEPPER: "integration-test-pepper-is-not-a-production-secret" },
   });
 
   try {
@@ -32,14 +56,27 @@ test("built Worker completes the account, event and guest-order journey on D1", 
     assert.match(guestPage, /Find your party/);
 
     const email = `organiser-${crypto.randomUUID()}@example.test`;
+    const password = "correct-horse-tablechoice";
     const signUpResponse = await mf.dispatchFetch(`${origin}/api/auth`, {
       method: "POST",
       headers: { "content-type": "application/json", origin },
-      body: JSON.stringify({ action: "signup", displayName: "Test Organiser", email, password: "correct-horse-tablechoice" }),
+      body: JSON.stringify({ action: "signup", displayName: "Test Organiser", email, ...(await passwordCredentials(password)) }),
     });
     const signUp = await json(signUpResponse);
     assert.equal(signUp.user.email, email);
-    const cookie = signUpResponse.headers.get("set-cookie")?.split(";")[0];
+    let cookie = signUpResponse.headers.get("set-cookie")?.split(";")[0];
+    assert.ok(cookie?.startsWith("tablechoice_session="));
+
+    await json(await mf.dispatchFetch(`${origin}/api/auth`, { method: "DELETE", headers: { origin, cookie } }));
+    const challenge = await json(await mf.dispatchFetch(`${origin}/api/auth?email=${encodeURIComponent(email)}`));
+    const loginResponse = await mf.dispatchFetch(`${origin}/api/auth`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({ action: "login", email, ...(await passwordCredentials(password, challenge.challenge.salt, challenge.challenge.iterations, challenge.challenge.version)) }),
+    });
+    const login = await json(loginResponse);
+    assert.equal(login.user.email, email);
+    cookie = loginResponse.headers.get("set-cookie")?.split(";")[0];
     assert.ok(cookie?.startsWith("tablechoice_session="));
 
     const organiserPageResponse = await mf.dispatchFetch(`${origin}/?view=organizer&create=1`, { headers: { cookie } });

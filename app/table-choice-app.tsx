@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import type { MenuEvent } from "@/lib/events";
 import { parseMenuText, readMenuFile } from "@/lib/menu-reader-client";
+import { createPasswordSalt, derivePasswordProof, PASSWORD_PROOF_ITERATIONS, PASSWORD_PROOF_VERSION } from "@/lib/password-proof";
 
 type GuestOrder = { id: string; guestName: string; guestEmail: string | null; starter: string; main: string; dessert: string; hotDrink: string; dietaryNotes: string; updatedAt: number };
 type VenueResult = { osmPlaceId: string; name: string; address: string; website: string | null; menuUrl: string | null; osmUrl: string | null; type: string };
@@ -53,7 +54,36 @@ function AccountAccess({ onBack }: { onBack: () => void }) {
   async function submit(event: React.FormEvent) {
     event.preventDefault(); setLoading(true); setMessage(null);
     try {
-      await readJson(fetch("/api/auth", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: formMode, displayName, email, password }) }));
+      const normalizedEmail = email.trim().toLowerCase();
+      let passwordSalt = createPasswordSalt();
+      let passwordIterations = PASSWORD_PROOF_ITERATIONS;
+      let passwordVersion = PASSWORD_PROOF_VERSION;
+
+      if (formMode === "login") {
+        const data = await readJson(fetch(`/api/auth?email=${encodeURIComponent(normalizedEmail)}`));
+        const challenge = data.challenge as { salt?: unknown; iterations?: unknown; version?: unknown } | undefined;
+        if (!challenge || typeof challenge.salt !== "string" || typeof challenge.iterations !== "number" || typeof challenge.version !== "string") {
+          throw new Error("Sign-in setup is temporarily unavailable. Please try again.");
+        }
+        passwordSalt = challenge.salt;
+        passwordIterations = challenge.iterations;
+        passwordVersion = challenge.version;
+      }
+
+      const passwordProof = await derivePasswordProof(password, passwordSalt, passwordIterations);
+      await readJson(fetch("/api/auth", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: formMode,
+          displayName,
+          email: normalizedEmail,
+          passwordProof,
+          passwordSalt: formMode === "signup" ? passwordSalt : undefined,
+          passwordVersion,
+        }),
+      }));
+      setPassword("");
       window.location.assign("/?view=organizer&create=1");
     } catch (error) {
       setMessage({ type: "error", text: error instanceof Error ? error.message : "Account access failed." });
@@ -359,5 +389,5 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
 }
 
 export function TableChoiceApp({ organizerUser, defaultTab, today, startInCreate }: { organizerUser: OrganizerUser; defaultTab: "guest" | "organizer"; today: string; startInCreate: boolean }) {
-  return <main className="app-shell"><header className="topbar"><div className="brand-mark"><ChefHat size={21} /></div><span>TableChoice</span><p>Group meal pre-orders, sorted.</p></header><div className="page-grid"><aside className="story-panel"><div className="story-image" role="img" aria-label="An inviting historic pub dining room" /><div className="story-overlay" /><div className="story-copy"><p className="eyebrow light">One link. Every choice.</p><h1>No more chasing everyone’s dinner order.</h1><p>Guests choose for themselves. Organisers get one clean list ready to send to the venue.</p><div className="story-points"><span><Check /> Direct guest links and deadlines</span><span><Check /> PDF and image menu reading</span><span><Check /> Venue-ready CSV and PDF exports</span></div></div></aside><div className="workspace"><Tabs defaultValue={defaultTab} className="app-tabs"><TabsList className="tab-list"><TabsTrigger value="guest">Choose my meal</TabsTrigger><TabsTrigger value="organizer">I’m the organiser</TabsTrigger></TabsList><TabsContent value="guest"><GuestFlow /></TabsContent><TabsContent value="organizer"><OrganizerFlow organizerUser={organizerUser} today={today} startInCreate={startInCreate} /></TabsContent></Tabs><footer><span>Version 5 · Built for group bookings</span><span>Restaurant data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> · Menu choices must be confirmed with the venue</span></footer></div></div></main>;
+  return <main className="app-shell"><header className="topbar"><div className="brand-mark"><ChefHat size={21} /></div><span>TableChoice</span><p>Group meal pre-orders, sorted.</p></header><div className="page-grid"><aside className="story-panel"><div className="story-image" role="img" aria-label="An inviting historic pub dining room" /><div className="story-overlay" /><div className="story-copy"><p className="eyebrow light">One link. Every choice.</p><h1>No more chasing everyone’s dinner order.</h1><p>Guests choose for themselves. Organisers get one clean list ready to send to the venue.</p><div className="story-points"><span><Check /> Direct guest links and deadlines</span><span><Check /> PDF and image menu reading</span><span><Check /> Venue-ready CSV and PDF exports</span></div></div></aside><div className="workspace"><Tabs defaultValue={defaultTab} className="app-tabs"><TabsList className="tab-list"><TabsTrigger value="guest">Choose my meal</TabsTrigger><TabsTrigger value="organizer">I’m the organiser</TabsTrigger></TabsList><TabsContent value="guest"><GuestFlow /></TabsContent><TabsContent value="organizer"><OrganizerFlow organizerUser={organizerUser} today={today} startInCreate={startInCreate} /></TabsContent></Tabs><footer><span>Version 5.1 · Built for group bookings</span><span>Restaurant data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> · Menu choices must be confirmed with the venue</span></footer></div></div></main>;
 }
