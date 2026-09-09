@@ -41,6 +41,7 @@ test("emits the TableChoice visual system and mobile layout", async () => {
   assert.match(css, /\.story-panel/);
   assert.match(css, /\.orders-table/);
   assert.match(css, /\.venue-results/);
+  assert.match(css, /\.provider-attribution/);
   assert.match(css, /\.toolbar-actions/);
   assert.match(css, /\.event-brand/);
   assert.match(css, /\.menu-upload/);

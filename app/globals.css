@@ -120,6 +120,8 @@ h2, h3, p { overflow-wrap: anywhere; }
 .venue-result strong { font-size: .91rem; }
 .venue-result small { margin-top: 3px; color: #728078; font-size: .75rem; line-height: 1.35; }
 .choose-label { color: #276248; font-size: .76rem; font-weight: 800; }
+.provider-attribution { margin: 2px 0 0; color: #748078; font-size: .72rem; line-height: 1.45; }
+.provider-attribution a { color: #315f4a; font-weight: 750; text-decoration: underline; text-underline-offset: 2px; }
 .no-results { margin: 3px 0 0; color: #6e7a74; font-size: .82rem; }
 .account-strip { display: flex; align-items: center; gap: 8px; margin: 22px 0 0; padding: 10px 12px; border: 1px solid #dbe3de; border-radius: 11px; background: #f6f8f6; color: #5d6b64; font-size: .84rem; }
 .account-strip svg { color: #2c674e; }

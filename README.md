@@ -1,14 +1,14 @@
-# TableChoice — Cloudflare version 5.2
+# TableChoice — Cloudflare version 5.3
 
 TableChoice is a group meal pre-order website. Organisers create an event and menu, share a guest link, and download the completed choices as a venue-ready CSV. Guests can find a party by its name and date or use the shared link.
 
-This version runs as a Cloudflare Worker, stores accounts/events/orders in Cloudflare D1, and searches restaurants with OpenStreetMap Nominatim data. It does not require Google Maps or a paid server.
+This version runs as a Cloudflare Worker, stores accounts/events/orders in Cloudflare D1, and can search restaurants with Google Places. If Google is not configured or is temporarily unavailable, it automatically falls back to OpenStreetMap Nominatim.
 
 ## What works
 
 - Organiser sign-up, sign-in and sign-out
 - Password hashing, secure session cookies and sign-in rate limiting
-- Restaurant lookup using OpenStreetMap data, with manual entry as a fallback
+- Google Places restaurant lookup with OpenStreetMap and manual-entry fallbacks
 - Full restaurant-menu discovery from website links, linked menu pages and PDFs
 - Structured menu cards with item names, descriptions, prices and dietary labels
 - Event creation with starter, main, dessert and tea/coffee choices
@@ -78,6 +78,18 @@ git commit -m "Update TableChoice"
 git push
 ```
 
+## Connect Google Places
+
+Google Places is optional. The site continues to use OpenStreetMap until the secret is configured.
+
+1. In Google Cloud Console, create or select a project and attach its billing account.
+2. Enable **Places API (New)** for that project.
+3. Create an API key. Restrict its API access to **Places API (New)**, and set conservative quotas and billing alerts.
+4. In Cloudflare, open **Workers & Pages → tablechoice → Settings → Variables and Secrets**.
+5. Add an encrypted secret named `GOOGLE_MAPS_API_KEY`, paste the key as its value, then save and deploy.
+
+Never place the Google key in GitHub, `wrangler.jsonc`, client-side code, or a screenshot. TableChoice sends Google requests from the Worker, so visitors cannot read the key. Search asks Google for basic place data; the more detailed restaurant-website lookup happens only after an organiser chooses a result.
+
 ## Local development
 
 Requirements: Node.js 22.13 or newer and a Cloudflare account.
@@ -101,9 +113,9 @@ Useful commands:
 - Keep the GitHub repository private while account code is being developed.
 - The site stores names, optional email addresses, menu choices and dietary notes. Add a privacy notice before promoting it widely.
 - Email verification and password-reset emails are not included yet. Organisers should keep their passwords and event access codes safe.
-- OpenStreetMap/Nominatim results do not contain full menus. TableChoice follows the selected restaurant website to find a menu page or file; organisers can also paste the official menu link or upload a PDF/image.
+- Google Places and OpenStreetMap results do not provide a complete structured menu. TableChoice follows the selected restaurant website to find a menu page or file; organisers can also paste the official menu link or upload a PDF/image.
 - Restaurant websites vary, so organisers should review imported item names, descriptions, prices and dietary labels before sharing an event.
-- Before large-scale public use, use a dedicated or paid geocoding provider instead of relying only on the public Nominatim service.
+- Google Maps Platform requires a billing account and may charge when usage exceeds its current no-cost allowances. Keep a conservative quota and billing alert in place.
 
 ## Technical layout
 

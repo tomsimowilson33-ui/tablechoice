@@ -3,8 +3,10 @@ import { ensureDatabase, getRawDb } from "../../../../db";
 import { normalizeKey } from "../../../../lib/events";
 
 const CACHE_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
-const PROVIDER_ID = "nominatim";
+const OSM_PROVIDER_ID = "nominatim";
+const GOOGLE_PROVIDER_ID = "google-places";
 const FOOD_TYPES = new Set(["restaurant", "cafe", "pub", "bar", "fast_food", "food_court", "ice_cream"]);
+const GOOGLE_FOOD_TYPES = new Set(["restaurant", "cafe", "coffee_shop", "bakery", "bar", "pub", "fast_food_restaurant", "food_court", "ice_cream_shop"]);
 
 type NominatimPlace = {
   osm_type?: string;
@@ -18,6 +20,29 @@ type NominatimPlace = {
   lon?: string;
   namedetails?: Record<string, string>;
   extratags?: Record<string, string>;
+};
+
+type GooglePlace = {
+  id?: string;
+  displayName?: { text?: string; languageCode?: string };
+  formattedAddress?: string;
+  location?: { latitude?: number; longitude?: number };
+  googleMapsUri?: string;
+  primaryType?: string;
+  types?: string[];
+};
+
+type VenueResult = {
+  placeId: string;
+  provider: "google" | "openstreetmap";
+  name: string;
+  address: string;
+  website: string | null;
+  menuUrl: string | null;
+  mapsUrl: string | null;
+  latitude: string | number | null;
+  longitude: string | number | null;
+  type: string;
 };
 
 function validPublicUrl(value: unknown) {
@@ -36,24 +61,114 @@ function osmObjectUrl(type: string | undefined, id: string | number | undefined)
   return label && id ? `https://www.openstreetmap.org/${label}/${id}` : null;
 }
 
-function shapePlace(place: NominatimPlace) {
+function shapeOsmPlace(place: NominatimPlace): VenueResult {
   const tags = place.extratags ?? {};
   const displayName = place.display_name?.trim() ?? "";
   const name = place.name?.trim() || place.namedetails?.name?.trim() || displayName.split(",")[0]?.trim() || "Restaurant";
   const website = validPublicUrl(tags.website ?? tags["contact:website"] ?? tags.url);
   const menuUrl = validPublicUrl(tags.menu ?? tags["contact:menu"]);
-  const osmPlaceId = place.osm_type && place.osm_id ? `${place.osm_type}${place.osm_id}` : null;
+  const placeId = place.osm_type && place.osm_id ? `osm:${place.osm_type}${place.osm_id}` : "";
   return {
-    osmPlaceId,
+    placeId,
+    provider: "openstreetmap",
     name,
     address: displayName,
     website,
     menuUrl,
-    osmUrl: osmObjectUrl(place.osm_type, place.osm_id),
+    mapsUrl: osmObjectUrl(place.osm_type, place.osm_id),
     latitude: place.lat ?? null,
     longitude: place.lon ?? null,
     type: place.type ?? "restaurant",
   };
+}
+
+export function shapeGooglePlace(place: GooglePlace): VenueResult | null {
+  const id = place.id?.trim() ?? "";
+  const name = place.displayName?.text?.trim() ?? "";
+  if (!id || !name) return null;
+  return {
+    placeId: `google:${id}`,
+    provider: "google",
+    name,
+    address: place.formattedAddress?.trim() ?? "",
+    website: null,
+    menuUrl: null,
+    mapsUrl: validPublicUrl(place.googleMapsUri),
+    latitude: place.location?.latitude ?? null,
+    longitude: place.location?.longitude ?? null,
+    type: place.primaryType ?? "restaurant",
+  };
+}
+
+function googleApiKey() {
+  return (env as unknown as { GOOGLE_MAPS_API_KEY?: string }).GOOGLE_MAPS_API_KEY?.trim() ?? "";
+}
+
+async function cachedVenues(key: string, now: number) {
+  const cached = await getRawDb().prepare("SELECT response_json, cached_at FROM venue_cache WHERE query_key = ?").bind(key).first<{ response_json: string; cached_at: number }>();
+  if (!cached || now - Number(cached.cached_at) >= CACHE_LIFETIME_MS) return null;
+  try { return JSON.parse(cached.response_json) as VenueResult[]; } catch { return null; }
+}
+
+async function storeVenues(key: string, venues: VenueResult[], now: number) {
+  await getRawDb().prepare("INSERT INTO venue_cache (query_key, response_json, cached_at) VALUES (?, ?, ?) ON CONFLICT(query_key) DO UPDATE SET response_json = excluded.response_json, cached_at = excluded.cached_at").bind(key, JSON.stringify(venues), now).run();
+}
+
+async function claimProviderRequest(providerId: string, minimumGapMs: number, now: number) {
+  const db = getRawDb();
+  const results = await db.batch([
+    db.prepare("INSERT OR IGNORE INTO provider_state (id, last_request_at) VALUES (?, ?)").bind(providerId, 0),
+    db.prepare("UPDATE provider_state SET last_request_at = ? WHERE id = ? AND last_request_at <= ?").bind(now, providerId, now - minimumGapMs),
+  ]);
+  return Number(results[1]?.meta?.changes ?? 0) >= 1;
+}
+
+async function searchGoogle(query: string, languageCode: string, apiKey: string) {
+  const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-goog-api-key": apiKey,
+      "x-goog-fieldmask": "places.id,places.displayName,places.formattedAddress,places.location,places.googleMapsUri,places.primaryType,places.types",
+    },
+    body: JSON.stringify({ textQuery: query, languageCode, maxResultCount: 8 }),
+  });
+  if (!response.ok) throw new Error(`Google Places returned ${response.status}`);
+  const body = (await response.json()) as { places?: GooglePlace[] };
+  return (body.places ?? [])
+    .filter((place) => GOOGLE_FOOD_TYPES.has(place.primaryType ?? "") || place.types?.some((type) => GOOGLE_FOOD_TYPES.has(type)))
+    .map(shapeGooglePlace)
+    .filter((place): place is VenueResult => Boolean(place))
+    .filter((place, index, all) => all.findIndex((candidate) => candidate.placeId === place.placeId) === index)
+    .slice(0, 8);
+}
+
+async function searchOpenStreetMap(query: string, request: Request, origin: string) {
+  const configuredBase = (env as unknown as { NOMINATIM_BASE_URL?: string }).NOMINATIM_BASE_URL;
+  const baseUrl = configuredBase?.trim() || "https://nominatim.openstreetmap.org";
+  const endpoint = new URL("/search", baseUrl);
+  endpoint.searchParams.set("q", query);
+  endpoint.searchParams.set("format", "jsonv2");
+  endpoint.searchParams.set("addressdetails", "1");
+  endpoint.searchParams.set("extratags", "1");
+  endpoint.searchParams.set("namedetails", "1");
+  endpoint.searchParams.set("layer", "poi");
+  endpoint.searchParams.set("limit", "10");
+
+  const response = await fetch(endpoint, {
+    headers: {
+      "accept-language": request.headers.get("accept-language") ?? "en",
+      "user-agent": `TableChoice/5.3 (+${origin})`,
+      referer: `${origin}/`,
+    },
+  });
+  if (!response.ok) throw new Error(`OpenStreetMap returned ${response.status}`);
+  const rawPlaces = (await response.json()) as NominatimPlace[];
+  return rawPlaces
+    .filter((place) => (place.category ?? place.class) === "amenity" && FOOD_TYPES.has(place.type ?? ""))
+    .map(shapeOsmPlace)
+    .filter((place, index, all) => Boolean(place.placeId) && all.findIndex((candidate) => candidate.placeId === place.placeId) === index)
+    .slice(0, 8);
 }
 
 export async function GET(request: Request) {
@@ -61,52 +176,37 @@ export async function GET(request: Request) {
   const query = url.searchParams.get("q")?.replace(/\s+/g, " ").trim().slice(0, 140) ?? "";
   if (query.length < 3) return Response.json({ error: "Enter a restaurant name and town or postcode." }, { status: 400 });
 
-  const queryKey = normalizeKey(query);
   const now = Date.now();
+  const baseKey = normalizeKey(query);
   try {
     await ensureDatabase();
-    const db = getRawDb();
-    const cached = await db.prepare("SELECT response_json, cached_at FROM venue_cache WHERE query_key = ?").bind(queryKey).first<{ response_json: string; cached_at: number }>();
-    if (cached && now - Number(cached.cached_at) < CACHE_LIFETIME_MS) {
-      return Response.json({ venues: JSON.parse(cached.response_json), cached: true });
+    const apiKey = googleApiKey();
+    if (apiKey) {
+      const cacheKey = `google:${baseKey}`;
+      const cached = await cachedVenues(cacheKey, now);
+      if (cached) return Response.json({ venues: cached, provider: "google", cached: true });
+      if (!(await claimProviderRequest(GOOGLE_PROVIDER_ID, 250, now))) {
+        return Response.json({ error: "Restaurant search is busy. Wait a moment and try again." }, { status: 429 });
+      }
+      try {
+        const languageCode = (request.headers.get("accept-language")?.split(",")[0]?.trim() || "en-AU").slice(0, 12);
+        const venues = await searchGoogle(query, languageCode, apiKey);
+        await storeVenues(cacheKey, venues, now);
+        return Response.json({ venues, provider: "google", cached: false });
+      } catch {
+        // Keep restaurant search working if Google is temporarily unavailable or the key is not ready yet.
+      }
     }
 
-    const results = await db.batch([
-      db.prepare("INSERT OR IGNORE INTO provider_state (id, last_request_at) VALUES (?, ?)").bind(PROVIDER_ID, 0),
-      db.prepare("UPDATE provider_state SET last_request_at = ? WHERE id = ? AND last_request_at <= ?").bind(now, PROVIDER_ID, now - 1100),
-    ]);
-    if (Number(results[1]?.meta?.changes ?? 0) < 1) {
+    const cacheKey = `openstreetmap:${baseKey}`;
+    const cached = await cachedVenues(cacheKey, now);
+    if (cached) return Response.json({ venues: cached, provider: "openstreetmap", cached: true, fallback: Boolean(apiKey) });
+    if (!(await claimProviderRequest(OSM_PROVIDER_ID, 1100, now))) {
       return Response.json({ error: "Restaurant search is busy. Wait a second and try again." }, { status: 429 });
     }
-
-    const configuredBase = (env as unknown as { NOMINATIM_BASE_URL?: string }).NOMINATIM_BASE_URL;
-    const baseUrl = configuredBase?.trim() || "https://nominatim.openstreetmap.org";
-    const endpoint = new URL("/search", baseUrl);
-    endpoint.searchParams.set("q", query);
-    endpoint.searchParams.set("format", "jsonv2");
-    endpoint.searchParams.set("addressdetails", "1");
-    endpoint.searchParams.set("extratags", "1");
-    endpoint.searchParams.set("namedetails", "1");
-    endpoint.searchParams.set("layer", "poi");
-    endpoint.searchParams.set("limit", "10");
-
-    const response = await fetch(endpoint, {
-      headers: {
-        "accept-language": request.headers.get("accept-language") ?? "en",
-        "user-agent": `TableChoice/5.0 (+${url.origin})`,
-        referer: `${url.origin}/`,
-      },
-    });
-    if (!response.ok) throw new Error(`provider returned ${response.status}`);
-    const rawPlaces = (await response.json()) as NominatimPlace[];
-    const venues = rawPlaces
-      .filter((place) => (place.category ?? place.class) === "amenity" && FOOD_TYPES.has(place.type ?? ""))
-      .map(shapePlace)
-      .filter((place, index, all) => Boolean(place.osmPlaceId) && all.findIndex((candidate) => candidate.osmPlaceId === place.osmPlaceId) === index)
-      .slice(0, 8);
-
-    await db.prepare("INSERT INTO venue_cache (query_key, response_json, cached_at) VALUES (?, ?, ?) ON CONFLICT(query_key) DO UPDATE SET response_json = excluded.response_json, cached_at = excluded.cached_at").bind(queryKey, JSON.stringify(venues), now).run();
-    return Response.json({ venues, cached: false });
+    const venues = await searchOpenStreetMap(query, request, url.origin);
+    await storeVenues(cacheKey, venues, now);
+    return Response.json({ venues, provider: "openstreetmap", cached: false, fallback: Boolean(apiKey) });
   } catch {
     return Response.json({ error: "Restaurant search is temporarily unavailable. You can still enter the venue manually." }, { status: 503 });
   }

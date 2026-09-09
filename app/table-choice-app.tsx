@@ -13,7 +13,7 @@ import { parseMenuText, readMenuFile } from "@/lib/menu-reader-client";
 import { createPasswordSalt, derivePasswordProof, PASSWORD_PROOF_ITERATIONS, PASSWORD_PROOF_VERSION } from "@/lib/password-proof";
 
 type GuestOrder = { id: string; guestName: string; guestEmail: string | null; starter: string; main: string; dessert: string; hotDrink: string; dietaryNotes: string; updatedAt: number };
-type VenueResult = { osmPlaceId: string; name: string; address: string; website: string | null; menuUrl: string | null; osmUrl: string | null; type: string };
+type VenueResult = { placeId: string; provider: "google" | "openstreetmap"; name: string; address: string; website: string | null; menuUrl: string | null; mapsUrl: string | null; type: string };
 type OrganizerUser = { displayName: string; email: string } | null;
 type Message = { type: "success" | "error"; text: string } | null;
 
@@ -211,6 +211,7 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
   const [venueQuery, setVenueQuery] = useState("");
   const [venues, setVenues] = useState<VenueResult[]>([]);
   const [venueSearched, setVenueSearched] = useState(false);
+  const [venueProvider, setVenueProvider] = useState<"google" | "openstreetmap" | null>(null);
   const [extractedText, setExtractedText] = useState("");
   const [menuProgress, setMenuProgress] = useState("");
   const [loading, setLoading] = useState(false);
@@ -346,16 +347,31 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
     setLoading(true); setMessage(null); setVenueSearched(false);
     try {
       const data = await readJson(fetch(`/api/venues/search?q=${encodeURIComponent(venueQuery)}`));
-      const found = data.venues as VenueResult[]; setVenues(found); setVenueSearched(true);
+      const found = data.venues as VenueResult[]; setVenues(found); setVenueSearched(true); setVenueProvider(data.provider === "google" ? "google" : "openstreetmap");
       if (!found.length) setMessage({ type: "error", text: "No matching restaurants were found. Try adding a town or postcode, or enter the venue manually." });
     } catch (error) {
-      setVenues([]); setVenueSearched(true); setMessage({ type: "error", text: error instanceof Error ? error.message : "Restaurant search failed." });
+      setVenues([]); setVenueSearched(true); setVenueProvider(null); setMessage({ type: "error", text: error instanceof Error ? error.message : "Restaurant search failed." });
     } finally { setLoading(false); }
   }
 
-  function selectVenue(venue: VenueResult) {
-    setCreate((current) => ({ ...current, venueName: venue.name, venueAddress: venue.address, osmPlaceId: venue.osmPlaceId, menuUrl: venue.menuUrl || venue.website || current.menuUrl }));
-    setVenues([]); setVenueSearched(false); setMessage({ type: "success", text: `${venue.name} selected. Check the details and menu link below.` });
+  async function selectVenue(venue: VenueResult) {
+    setLoading(true); setMessage(null);
+    let website = venue.website;
+    let detailError = "";
+    if (venue.provider === "google") {
+      try {
+        const details = await readJson(fetch(`/api/venues/details?placeId=${encodeURIComponent(venue.placeId)}`));
+        website = typeof details.website === "string" ? details.website : null;
+      } catch (error) {
+        detailError = error instanceof Error ? error.message : "Its website could not be loaded automatically.";
+      }
+    }
+    setCreate((current) => ({ ...current, venueName: venue.name, venueAddress: venue.address, osmPlaceId: venue.placeId, menuUrl: venue.menuUrl || website || current.menuUrl }));
+    setVenues([]); setVenueSearched(false); setVenueProvider(null);
+    setMessage(detailError
+      ? { type: "error", text: `${venue.name} was selected. ${detailError}` }
+      : { type: "success", text: website || venue.menuUrl ? `${venue.name} selected. Its website is ready for menu reading.` : `${venue.name} selected. Paste its official menu link below if needed.` });
+    setLoading(false);
   }
 
   async function createEvent(eventSubmit: React.FormEvent) {
@@ -392,8 +408,9 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
           <div className="field-stack full-span venue-search-block">
             <Label htmlFor="venue-search">Find a restaurant</Label>
             <div className="inline-action"><Input id="venue-search" value={venueQuery} onChange={(e) => setVenueQuery(e.target.value)} placeholder="Restaurant name, town or postcode" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); searchVenues(); } }} /><Button type="button" variant="outline" onClick={searchVenues} disabled={loading || venueQuery.trim().length < 3}>{loading ? <LoaderCircle className="spin" /> : <Search />} Search</Button></div>
-            <p className="field-help">Search runs only when you press Search. Restaurant details come from OpenStreetMap.</p>
-            {venues.length > 0 && <div className="venue-results" role="list" aria-label="Restaurant search results">{venues.map((venue) => <button type="button" role="listitem" key={venue.osmPlaceId} className="venue-result" onClick={() => selectVenue(venue)}><span className="venue-result-icon"><MapPin size={18} /></span><span><strong>{venue.name}</strong><small>{venue.address}</small></span><span className="choose-label">Choose</span></button>)}</div>}
+            <p className="field-help">Search runs only when you press Search. Google Places is used when connected, with OpenStreetMap as an automatic fallback.</p>
+            {venues.length > 0 && <div className="venue-results" role="list" aria-label="Restaurant search results">{venues.map((venue) => <button type="button" role="listitem" key={venue.placeId} className="venue-result" onClick={() => selectVenue(venue)} disabled={loading}><span className="venue-result-icon"><MapPin size={18} /></span><span><strong>{venue.name}</strong><small>{venue.address}</small></span><span className="choose-label">Choose</span></button>)}</div>}
+            {venueSearched && venueProvider && <p className="provider-attribution">{venueProvider === "google" ? <>Powered by <a href="https://maps.google.com/" target="_blank" rel="noreferrer">Google Maps</a>. The restaurant website is retrieved only after you choose a result.</> : <>Results © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>.</>}</p>}
             {venueSearched && venues.length === 0 && <p className="no-results">You can continue by entering the venue manually.</p>}
           </div>
           <div className="field-stack"><Label htmlFor="venue">Venue name</Label><Input id="venue" value={create.venueName} onChange={(e) => setCreate({ ...create, venueName: e.target.value })} placeholder="e.g. Riverside Bistro" required /></div>
@@ -448,5 +465,5 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
 }
 
 export function TableChoiceApp({ organizerUser, defaultTab, today, startInCreate }: { organizerUser: OrganizerUser; defaultTab: "guest" | "organizer"; today: string; startInCreate: boolean }) {
-  return <main className="app-shell"><header className="topbar"><div className="brand-mark"><ChefHat size={21} /></div><span>TableChoice</span><p>Group meal pre-orders, sorted.</p></header><div className="page-grid"><aside className="story-panel"><div className="story-image" role="img" aria-label="An inviting historic pub dining room" /><div className="story-overlay" /><div className="story-copy"><p className="eyebrow light">One link. Every choice.</p><h1>No more chasing everyone’s dinner order.</h1><p>Guests choose for themselves. Organisers get one clean list ready to send to the venue.</p><div className="story-points"><span><Check /> Direct guest links and deadlines</span><span><Check /> Full website, PDF and image menu reading</span><span><Check /> Venue-ready CSV and PDF exports</span></div></div></aside><div className="workspace"><Tabs defaultValue={defaultTab} className="app-tabs"><TabsList className="tab-list"><TabsTrigger value="guest">Choose my meal</TabsTrigger><TabsTrigger value="organizer">I’m the organiser</TabsTrigger></TabsList><TabsContent value="guest"><GuestFlow /></TabsContent><TabsContent value="organizer"><OrganizerFlow organizerUser={organizerUser} today={today} startInCreate={startInCreate} /></TabsContent></Tabs><footer><span>Version 5.2 · Built for group bookings</span><span>Restaurant data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> · Menu details must be confirmed with the venue</span></footer></div></div></main>;
+  return <main className="app-shell"><header className="topbar"><div className="brand-mark"><ChefHat size={21} /></div><span>TableChoice</span><p>Group meal pre-orders, sorted.</p></header><div className="page-grid"><aside className="story-panel"><div className="story-image" role="img" aria-label="An inviting historic pub dining room" /><div className="story-overlay" /><div className="story-copy"><p className="eyebrow light">One link. Every choice.</p><h1>No more chasing everyone’s dinner order.</h1><p>Guests choose for themselves. Organisers get one clean list ready to send to the venue.</p><div className="story-points"><span><Check /> Direct guest links and deadlines</span><span><Check /> Full website, PDF and image menu reading</span><span><Check /> Venue-ready CSV and PDF exports</span></div></div></aside><div className="workspace"><Tabs defaultValue={defaultTab} className="app-tabs"><TabsList className="tab-list"><TabsTrigger value="guest">Choose my meal</TabsTrigger><TabsTrigger value="organizer">I’m the organiser</TabsTrigger></TabsList><TabsContent value="guest"><GuestFlow /></TabsContent><TabsContent value="organizer"><OrganizerFlow organizerUser={organizerUser} today={today} startInCreate={startInCreate} /></TabsContent></Tabs><footer><span>Version 5.3 · Built for group bookings</span><span>Restaurant search uses Google Places when connected, with <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> fallback · Confirm menu details with the venue</span></footer></div></div></main>;
 }

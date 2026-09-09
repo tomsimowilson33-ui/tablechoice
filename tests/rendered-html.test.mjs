@@ -8,6 +8,7 @@ test("includes the complete TableChoice guest and organiser flows", async () => 
   assert.match(source, /Save my choices/);
   assert.match(source, /Create an event/);
   assert.match(source, /Find a restaurant/);
+  assert.match(source, /Google Places/);
   assert.match(source, /OpenStreetMap contributors/);
   assert.match(source, /Guest link ready/);
   assert.match(source, /PDF or image menu/);
@@ -41,9 +42,23 @@ test("Cloudflare version has portable account security and no Sites-only sign-in
   assert.match(authSource, /httpOnly: true/);
   assert.match(authRoute, /recordAuthAttempt/);
   assert.match(appSource, /menu-card/);
-  assert.match(appSource, /Version 5\.2/);
+  assert.match(appSource, /Version 5\.3/);
   assert.match(workerConfig, /"name": "tablechoice"/);
   assert.doesNotMatch(`${appSource}\n${authSource}\n${authRoute}`, /signin-with-chatgpt|oai-authenticated-user/);
+});
+
+test("Google Places stays server-side and uses a lower-cost two-step lookup", async () => {
+  const searchSource = await readFile(new URL("../app/api/venues/search/route.ts", import.meta.url), "utf8");
+  const detailsSource = await readFile(new URL("../app/api/venues/details/route.ts", import.meta.url), "utf8");
+  const workerSource = await readFile(new URL("../worker/index.ts", import.meta.url), "utf8");
+
+  assert.match(searchSource, /GOOGLE_MAPS_API_KEY/);
+  assert.match(searchSource, /places:searchText/);
+  assert.match(searchSource, /places\.displayName/);
+  assert.doesNotMatch(searchSource, /places\.websiteUri/);
+  assert.match(detailsSource, /websiteUri/);
+  assert.match(detailsSource, /id,websiteUri,googleMapsUri/);
+  assert.match(workerSource, /GOOGLE_MAPS_API_KEY\?: string/);
 });
 
 test("write routes require a same-origin browser request", async () => {
