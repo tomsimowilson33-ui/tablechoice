@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+test("includes the complete TableChoice guest and organiser flows", async () => {
+  const source = await readFile(new URL("../app/table-choice-app.tsx", import.meta.url), "utf8");
+  assert.match(source, /Find your party/);
+  assert.match(source, /Save my choices/);
+  assert.match(source, /Create an event/);
+  assert.match(source, /Find a restaurant/);
+  assert.match(source, /OpenStreetMap contributors/);
+  assert.match(source, /Guest link ready/);
+  assert.match(source, /PDF or image menu/);
+  assert.match(source, /Choice deadline/);
+  assert.match(source, /Email reminder/);
+  assert.match(source, /Venue CSV/);
+  assert.match(source, /Restaurant colour/);
+  assert.match(source, /Version 5/);
+  assert.doesNotMatch(source, /Demo ready|WILSON26|Wilson Party|Bartons Mill/);
+});
+
+test("production event routes contain no built-in demo event", async () => {
+  const eventSource = await readFile(new URL("../app/api/events/route.ts", import.meta.url), "utf8");
+  const orderSource = await readFile(new URL("../app/api/orders/route.ts", import.meta.url), "utf8");
+  const modelSource = await readFile(new URL("../lib/events.ts", import.meta.url), "utf8");
+
+  assert.doesNotMatch(`${eventSource}\n${orderSource}\n${modelSource}`, /demoEvent|DEMO_CODE|demo-wilson/);
+});
+
+test("Cloudflare version has portable account security and no Sites-only sign-in", async () => {
+  const appSource = await readFile(new URL("../app/table-choice-app.tsx", import.meta.url), "utf8");
+  const authSource = await readFile(new URL("../app/account-auth.ts", import.meta.url), "utf8");
+  const authRoute = await readFile(new URL("../app/api/auth/route.ts", import.meta.url), "utf8");
+  const workerConfig = await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+
+  assert.match(appSource, /Create account/);
+  assert.match(appSource, /Sign in/);
+  assert.match(authSource, /PBKDF2/);
+  assert.match(authSource, /httpOnly: true/);
+  assert.match(authRoute, /recordAuthAttempt/);
+  assert.match(workerConfig, /"name": "tablechoice"/);
+  assert.doesNotMatch(`${appSource}\n${authSource}\n${authRoute}`, /signin-with-chatgpt|oai-authenticated-user/);
+});
+
+test("write routes require a same-origin browser request", async () => {
+  const eventSource = await readFile(new URL("../app/api/events/route.ts", import.meta.url), "utf8");
+  const orderSource = await readFile(new URL("../app/api/orders/route.ts", import.meta.url), "utf8");
+  const authRoute = await readFile(new URL("../app/api/auth/route.ts", import.meta.url), "utf8");
+
+  assert.match(eventSource, /sameOriginRequest\(request\)/);
+  assert.match(orderSource, /sameOriginRequest\(request\)/);
+  assert.match(authRoute, /sameOriginRequest\(request\)/);
+});
