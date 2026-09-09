@@ -1,4 +1,4 @@
-type MenuOptions = { starters: string[]; mains: string[]; desserts: string[]; hotDrinks: string[] };
+export { parseMenuText } from "./menu";
 
 type PdfTextItem = { str?: string; hasEOL?: boolean };
 type PdfPage = {
@@ -64,7 +64,7 @@ async function readPdf(file: File, onProgress: (message: string) => void) {
   if (!window.pdfjsLib) throw new Error("The PDF reader is unavailable in this browser.");
   window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER;
   const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-  const pageCount = Math.min(pdf.numPages, 8);
+  const pageCount = Math.min(pdf.numPages, 20);
   const textParts: string[] = [];
   const pages: PdfPage[] = [];
 
@@ -81,7 +81,7 @@ async function readPdf(file: File, onProgress: (message: string) => void) {
 
   onProgress("This looks like a scanned PDF. Switching to image reading…");
   const canvases: HTMLCanvasElement[] = [];
-  for (const page of pages.slice(0, 6)) {
+  for (const page of pages.slice(0, 10)) {
     const viewport = page.getViewport({ scale: 1.55 });
     const canvas = document.createElement("canvas");
     canvas.width = Math.ceil(viewport.width);
@@ -99,31 +99,4 @@ export async function readMenuFile(file: File, onProgress: (message: string) => 
   if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) return readPdf(file, onProgress);
   if (file.type.startsWith("image/")) return ocrImages([file], onProgress);
   throw new Error("Choose a PDF, JPG, PNG or WebP menu.");
-}
-
-const CATEGORY_ALIASES: Record<keyof MenuOptions, string[]> = {
-  starters: ["starter", "starters", "small plates", "to start", "first course"],
-  mains: ["main", "mains", "main course", "main courses", "large plates"],
-  desserts: ["dessert", "desserts", "pudding", "puddings", "sweet", "sweets"],
-  hotDrinks: ["tea & coffee", "tea and coffee", "hot drinks", "coffee & tea", "coffee and tea"],
-};
-
-function cleanedLine(line: string) {
-  return line.replace(/[•·●▪]/g, " ").replace(/\s+/g, " ").trim();
-}
-
-export function parseMenuText(text: string): MenuOptions {
-  const result: MenuOptions = { starters: [], mains: [], desserts: [], hotDrinks: [] };
-  let active: keyof MenuOptions | null = null;
-  const lines = text.split(/\r?\n/).map(cleanedLine).filter((line) => line.length >= 2 && line.length <= 180);
-
-  for (const line of lines) {
-    const heading = line.toLowerCase().replace(/[:|–—-]+$/g, "").trim();
-    const next = (Object.keys(CATEGORY_ALIASES) as Array<keyof MenuOptions>).find((key) => CATEGORY_ALIASES[key].some((alias) => heading === alias || heading.startsWith(`${alias} `)));
-    if (next) { active = next; continue; }
-    if (!active || /^(menu|allergen|please ask|served with|sides?|prices?|£?\d+[.,]?\d*)$/i.test(line)) continue;
-    const option = line.replace(/\s+£?\d{1,3}(?:[.,]\d{2})?\s*$/, "").trim();
-    if (option.length >= 2 && !result[active].includes(option) && result[active].length < 80) result[active].push(option);
-  }
-  return result;
 }

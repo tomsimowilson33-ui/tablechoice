@@ -2,6 +2,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { ensureDatabase, getDb } from "../../../db";
 import { events, orders } from "../../../db/schema";
 import { hashAccessCode, normalizeKey, publicEvent, type MenuEvent } from "../../../lib/events";
+import { menuItemValue } from "../../../lib/menu";
 import { getAccountUser, sameOriginRequest } from "../../account-auth";
 
 async function findEvent(party: string, date: string, eventId = "") {
@@ -18,7 +19,7 @@ function responsesClosed(menu: MenuEvent) {
 }
 
 function isAllowed(menu: MenuEvent, category: keyof Pick<MenuEvent, "starters" | "mains" | "desserts" | "hotDrinks">, value: unknown) {
-  return typeof value === "string" && menu[category].includes(value);
+  return typeof value === "string" && menu[category].some((item) => menuItemValue(item) === value);
 }
 
 export async function GET(request: Request) {

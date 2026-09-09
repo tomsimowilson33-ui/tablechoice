@@ -35,9 +35,13 @@ test("Cloudflare version has portable account security and no Sites-only sign-in
 
   assert.match(appSource, /Create account/);
   assert.match(appSource, /Sign in/);
-  assert.match(authSource, /PBKDF2/);
+  const passwordProofSource = await readFile(new URL("../lib/password-proof.ts", import.meta.url), "utf8");
+  assert.match(passwordProofSource, /PBKDF2/);
+  assert.match(authSource, /HMAC/);
   assert.match(authSource, /httpOnly: true/);
   assert.match(authRoute, /recordAuthAttempt/);
+  assert.match(appSource, /menu-card/);
+  assert.match(appSource, /Version 5\.2/);
   assert.match(workerConfig, /"name": "tablechoice"/);
   assert.doesNotMatch(`${appSource}\n${authSource}\n${authRoute}`, /signin-with-chatgpt|oai-authenticated-user/);
 });
@@ -50,4 +54,5 @@ test("write routes require a same-origin browser request", async () => {
   assert.match(eventSource, /sameOriginRequest\(request\)/);
   assert.match(orderSource, /sameOriginRequest\(request\)/);
   assert.match(authRoute, /sameOriginRequest\(request\)/);
+  assert.match(await readFile(new URL("../app/api/menu-import/route.ts", import.meta.url), "utf8"), /request\.headers\.get\("origin"\)/);
 });

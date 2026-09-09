@@ -1,3 +1,5 @@
+import { parseStoredMenuItems, type MenuItem } from "./menu";
+
 export type MenuEvent = {
   id: string;
   partyName: string;
@@ -9,27 +11,18 @@ export type MenuEvent = {
   responseDeadline: string | null;
   brandColor: string;
   logoUrl: string | null;
-  starters: string[];
-  mains: string[];
-  desserts: string[];
-  hotDrinks: string[];
+  starters: MenuItem[];
+  mains: MenuItem[];
+  desserts: MenuItem[];
+  hotDrinks: MenuItem[];
 };
 
 export function normalizeKey(value: string) {
   return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
-export function parseOptions(value: string): string[] {
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
 export function publicEvent(row: { id: string; partyName: string; eventDate: string; venueName: string; venueAddress?: string | null; osmPlaceId?: string | null; menuUrl: string | null; responseDeadline?: string | null; brandColor?: string | null; logoUrl?: string | null; starters: string; mains: string; desserts: string; hotDrinks: string }): MenuEvent {
-  return { id: row.id, partyName: row.partyName, eventDate: row.eventDate, venueName: row.venueName, venueAddress: row.venueAddress ?? null, osmPlaceId: row.osmPlaceId ?? null, menuUrl: row.menuUrl, responseDeadline: row.responseDeadline ?? null, brandColor: row.brandColor ?? "#173f32", logoUrl: row.logoUrl ?? null, starters: parseOptions(row.starters), mains: parseOptions(row.mains), desserts: parseOptions(row.desserts), hotDrinks: parseOptions(row.hotDrinks) };
+  return { id: row.id, partyName: row.partyName, eventDate: row.eventDate, venueName: row.venueName, venueAddress: row.venueAddress ?? null, osmPlaceId: row.osmPlaceId ?? null, menuUrl: row.menuUrl, responseDeadline: row.responseDeadline ?? null, brandColor: row.brandColor ?? "#173f32", logoUrl: row.logoUrl ?? null, starters: parseStoredMenuItems(row.starters), mains: parseStoredMenuItems(row.mains), desserts: parseStoredMenuItems(row.desserts), hotDrinks: parseStoredMenuItems(row.hotDrinks) };
 }
 
 export function generateSalt() {

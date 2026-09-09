@@ -5,10 +5,10 @@ import { CalendarDays, Check, ChefHat, ClipboardCheck, Copy, Download, ExternalL
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import type { MenuEvent } from "@/lib/events";
+import { menuItemToEditorLine, menuItemValue, menuOptionCount, parseMenuEditor, type MenuItem, type MenuOptions } from "@/lib/menu";
 import { parseMenuText, readMenuFile } from "@/lib/menu-reader-client";
 import { createPasswordSalt, derivePasswordProof, PASSWORD_PROOF_ITERATIONS, PASSWORD_PROOF_VERSION } from "@/lib/password-proof";
 
@@ -94,8 +94,8 @@ function AccountAccess({ onBack }: { onBack: () => void }) {
   return <section className="panel organizer-panel account-gate"><div className="icon-tile"><UserRound size={22} /></div><p className="eyebrow">Organiser account</p><h2>{formMode === "login" ? "Sign in to create events" : "Create your organiser account"}</h2><p className="supporting">Your events are kept together in your private organiser area. Guests do not need an account.</p><div className="auth-toggle" role="group" aria-label="Account option"><button type="button" className={formMode === "login" ? "active" : ""} onClick={() => { setFormMode("login"); setMessage(null); }}>Sign in</button><button type="button" className={formMode === "signup" ? "active" : ""} onClick={() => { setFormMode("signup"); setMessage(null); }}>Create account</button></div><form className="auth-form" onSubmit={submit}>{formMode === "signup" && <div className="field-stack"><Label htmlFor="account-name">Your name</Label><Input id="account-name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} autoComplete="name" required /></div>}<div className="field-stack"><Label htmlFor="account-email">Email</Label><Input id="account-email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required /></div><div className="field-stack"><Label htmlFor="account-password">Password</Label><Input id="account-password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={formMode === "login" ? "current-password" : "new-password"} minLength={10} required /><p className="field-help">At least 10 characters.</p></div><StatusMessage message={message} /><Button className="primary-button" type="submit" disabled={loading || !email.trim() || password.length < 10 || (formMode === "signup" && displayName.trim().length < 2)}>{loading ? <LoaderCircle className="spin" /> : <UserRound />}{formMode === "login" ? "Sign in" : "Create account"}</Button></form><Button variant="outline" onClick={onBack}>Use an organiser code instead</Button></section>;
 }
 
-function MealSelect({ label, placeholder, options, value, onChange }: { label: string; placeholder: string; options: string[]; value: string; onChange: (value: string) => void }) {
-  return <div className="field-stack"><Label>{label}</Label><Select value={value} onValueChange={onChange}><SelectTrigger className="menu-select" aria-label={label}><SelectValue placeholder={placeholder} /></SelectTrigger><SelectContent position="popper" className="menu-popover">{options.map((option) => <SelectItem key={option} value={option} className="menu-option">{option}</SelectItem>)}</SelectContent></Select></div>;
+function MenuCourse({ label, options, value, onChange }: { label: string; options: MenuItem[]; value: string; onChange: (value: string) => void }) {
+  return <fieldset className="menu-course full-span"><legend>{label}</legend><div className="menu-card-grid" role="radiogroup" aria-label={label}>{options.map((item) => { const itemValue = menuItemValue(item); const selected = itemValue === value; return <button type="button" role="radio" aria-checked={selected} key={itemValue} className={`menu-card ${selected ? "selected" : ""}`} onClick={() => onChange(itemValue)}><span className="menu-card-copy"><strong>{item.name}</strong>{item.description && <span>{item.description}</span>}{item.dietary?.length ? <small>{item.dietary.map((label) => <em key={label}>{label}</em>)}</small> : null}</span>{item.price && <span className="menu-price">{item.price}</span>}<span className="menu-check" aria-hidden>{selected ? <Check size={15} /> : null}</span></button>; })}</div></fieldset>;
 }
 
 function EventBrand({ event }: { event: MenuEvent }) {
@@ -168,10 +168,36 @@ function GuestFlow() {
   }
 
   const closed = isClosed(event);
-  return <section className="panel order-panel event-themed" style={{ "--event-brand": event.brandColor } as CSSProperties}><EventBrand event={event} /><div className="event-strip"><div><button className="text-button" onClick={() => { setEvent(null); setMessage(null); window.history.replaceState({}, "", window.location.pathname); }}>← Change party</button><p className="event-date"><CalendarDays size={17} /> {formatDate(event.eventDate)}</p>{event.venueAddress && <p className="venue-address"><MapPin size={16} /> {event.venueAddress}</p>}{event.responseDeadline && <p className={`deadline ${closed ? "closed" : ""}`}><CalendarDays size={16} /> Choices {closed ? "closed" : "due"} {formatDate(event.responseDeadline)}</p>}</div>{event.menuUrl && <a className="menu-link" href={event.menuUrl} target="_blank" rel="noreferrer">View venue menu <ExternalLink size={15} /></a>}</div>{closed && <div className="closed-banner">The response deadline has passed. Contact your organiser if you need to make a change.</div>}<form className="choice-form" onSubmit={submitChoice}><div className="field-stack"><Label htmlFor="guest-name">Your full name</Label><Input id="guest-name" value={guestName} onChange={(e) => setGuestName(e.target.value)} placeholder="Enter your name" autoComplete="name" required /></div><div className="field-stack"><Label htmlFor="guest-email">Email <span>— optional</span></Label><Input id="guest-email" type="email" value={guestEmail} onChange={(e) => setGuestEmail(e.target.value)} placeholder="For an organiser reminder only" autoComplete="email" /><p className="field-help">Only the organiser can see it.</p></div><MealSelect label="Starter" placeholder="Choose a starter" options={event.starters} value={starter} onChange={setStarter} /><MealSelect label="Main" placeholder="Choose a main" options={event.mains} value={main} onChange={setMain} /><MealSelect label="Dessert" placeholder="Choose a dessert" options={event.desserts} value={dessert} onChange={setDessert} /><MealSelect label="Tea or coffee" placeholder="Choose a hot drink" options={event.hotDrinks} value={hotDrink} onChange={setHotDrink} /><div className="field-stack full-span"><Label htmlFor="dietary">Allergies or dietary requirements</Label><Textarea id="dietary" value={dietaryNotes} onChange={(e) => setDietaryNotes(e.target.value)} placeholder="Tell the venue about allergies or dietary needs. Write ‘None’ if there aren't any." rows={3} /><p className="field-help">The venue should confirm serious allergies directly with each guest.</p></div><div className="full-span"><StatusMessage message={message} /></div><Button className="primary-button full-span" type="submit" disabled={closed || loading || !guestName.trim() || !starter || !main || !dessert || !hotDrink}>{loading ? <LoaderCircle className="spin" /> : <ClipboardCheck />}Save my choices</Button></form></section>;
+  return (
+    <section className="panel order-panel event-themed" style={{ "--event-brand": event.brandColor } as CSSProperties}>
+      <EventBrand event={event} />
+      <div className="event-strip">
+        <div>
+          <button className="text-button" onClick={() => { setEvent(null); setMessage(null); window.history.replaceState({}, "", window.location.pathname); }}>← Change party</button>
+          <p className="event-date"><CalendarDays size={17} /> {formatDate(event.eventDate)}</p>
+          {event.venueAddress && <p className="venue-address"><MapPin size={16} /> {event.venueAddress}</p>}
+          {event.responseDeadline && <p className={`deadline ${closed ? "closed" : ""}`}><CalendarDays size={16} /> Choices {closed ? "closed" : "due"} {formatDate(event.responseDeadline)}</p>}
+        </div>
+        {event.menuUrl && <a className="menu-link" href={event.menuUrl} target="_blank" rel="noreferrer">View original venue menu <ExternalLink size={15} /></a>}
+      </div>
+      {closed && <div className="closed-banner">The response deadline has passed. Contact your organiser if you need to make a change.</div>}
+      <form className="choice-form" onSubmit={submitChoice}>
+        <div className="field-stack"><Label htmlFor="guest-name">Your full name</Label><Input id="guest-name" value={guestName} onChange={(e) => setGuestName(e.target.value)} placeholder="Enter your name" autoComplete="name" required /></div>
+        <div className="field-stack"><Label htmlFor="guest-email">Email <span>— optional</span></Label><Input id="guest-email" type="email" value={guestEmail} onChange={(e) => setGuestEmail(e.target.value)} placeholder="For an organiser reminder only" autoComplete="email" /><p className="field-help">Only the organiser can see it.</p></div>
+        <div className="full-span menu-introduction"><p className="eyebrow">Restaurant menu</p><h3>Choose one item from each section</h3><p>Descriptions, prices and dietary labels are shown exactly as imported. Confirm allergies directly with the venue.</p></div>
+        <MenuCourse label="Starters" options={event.starters} value={starter} onChange={setStarter} />
+        <MenuCourse label="Mains" options={event.mains} value={main} onChange={setMain} />
+        <MenuCourse label="Desserts" options={event.desserts} value={dessert} onChange={setDessert} />
+        <MenuCourse label="Tea or coffee" options={event.hotDrinks} value={hotDrink} onChange={setHotDrink} />
+        <div className="field-stack full-span"><Label htmlFor="dietary">Allergies or dietary requirements</Label><Textarea id="dietary" value={dietaryNotes} onChange={(e) => setDietaryNotes(e.target.value)} placeholder="Tell the venue about allergies or dietary needs. Write ‘None’ if there aren't any." rows={3} /><p className="field-help">The venue should confirm serious allergies directly with each guest.</p></div>
+        <div className="full-span"><StatusMessage message={message} /></div>
+        <Button className="primary-button full-span" type="submit" disabled={closed || loading || !guestName.trim() || !starter || !main || !dessert || !hotDrink}>{loading ? <LoaderCircle className="spin" /> : <ClipboardCheck />}Save my choices</Button>
+      </form>
+    </section>
+  );
 }
 
-function splitLines(value: string) { return value.split("\n").map((line) => line.trim()).filter(Boolean); }
+function editorText(options: MenuItem[]) { return options.map(menuItemToEditorLine).join("\n"); }
 
 function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser: OrganizerUser; today: string; startInCreate: boolean }) {
   const [mode, setMode] = useState<"responses" | "create">(startInCreate ? "create" : "responses");
@@ -252,24 +278,57 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
     window.location.href = `mailto:?bcc=${encodeURIComponent(emails.join(","))}&subject=${encodeURIComponent(`Meal choice reminder — ${event.partyName}`)}&body=${encodeURIComponent(body)}`;
   }
 
+  function applyMenuOptions(options: MenuOptions, sourceUrl?: string) {
+    const count = menuOptionCount(options);
+    if (count < 3 || !options.mains.length) throw new Error("The menu was found, but its course headings were unclear. Try the direct menu link or upload the menu file.");
+    setCreate((current) => ({
+      ...current,
+      menuUrl: sourceUrl || current.menuUrl,
+      starters: options.starters.length ? editorText(options.starters) : current.starters,
+      mains: options.mains.length ? editorText(options.mains) : current.mains,
+      desserts: options.desserts.length ? editorText(options.desserts) : current.desserts,
+      hotDrinks: options.hotDrinks.length ? editorText(options.hotDrinks) : current.hotDrinks,
+    }));
+    return count;
+  }
+
   async function importMenu() {
-    setLoading(true); setMessage(null);
+    setLoading(true); setMessage(null); setMenuProgress("Checking the restaurant website for its menu…");
     try {
       const data = await readJson(fetch("/api/menu-import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: create.menuUrl }) }));
-      const options = data.options as Record<string, string[]>;
-      setCreate((current) => ({ ...current, starters: options.starters?.join("\n") || current.starters, mains: options.mains?.join("\n") || current.mains, desserts: options.desserts?.join("\n") || current.desserts, hotDrinks: options.hotDrinks?.join("\n") || current.hotDrinks }));
-      setMessage({ type: "success", text: "Menu choices imported. Check each list before creating the event." });
+      const sourceUrl = typeof data.sourceUrl === "string" ? data.sourceUrl : create.menuUrl;
+      if (typeof data.documentUrl === "string") {
+        setMenuProgress("Menu file found. Reading its full item details…");
+        const response = await fetch(`/api/menu-document?url=${encodeURIComponent(data.documentUrl)}`);
+        if (!response.ok) {
+          const details = await response.json().catch(() => ({})) as { error?: string };
+          throw new Error(details.error || "The menu file could not be downloaded.");
+        }
+        const blob = await response.blob();
+        const pathname = new URL(data.documentUrl).pathname;
+        const filename = pathname.split("/").pop() || "restaurant-menu.pdf";
+        const text = await readMenuFile(new File([blob], filename, { type: blob.type }), setMenuProgress);
+        setExtractedText(text);
+        const count = applyMenuOptions(parseMenuText(text), sourceUrl);
+        setMessage({ type: "success", text: `${count} complete menu items imported from the restaurant’s menu file. Review them below before creating the event.` });
+      } else {
+        const options = data.options as MenuOptions;
+        const count = applyMenuOptions(options, sourceUrl);
+        setMessage({ type: "success", text: `${count} complete menu items imported from the restaurant website. Review them below before creating the event.` });
+      }
     } catch (error) {
       setMessage({ type: "error", text: error instanceof Error ? error.message : "Menu import failed." });
-    } finally { setLoading(false); }
+    } finally { setLoading(false); setMenuProgress(""); }
   }
 
   function applyExtractedText(text = extractedText) {
     const options = parseMenuText(text);
-    const count = Object.values(options).reduce((sum, values) => sum + values.length, 0);
-    if (count < 3) { setMessage({ type: "error", text: "The file was read, but the course headings were unclear. Review the extracted text and copy the choices into the boxes below." }); return; }
-    setCreate((current) => ({ ...current, starters: options.starters.length ? options.starters.join("\n") : current.starters, mains: options.mains.length ? options.mains.join("\n") : current.mains, desserts: options.desserts.length ? options.desserts.join("\n") : current.desserts, hotDrinks: options.hotDrinks.length ? options.hotDrinks.join("\n") : current.hotDrinks }));
-    setMessage({ type: "success", text: `${count} choices detected. Check the lists below because menu layouts vary.` });
+    try {
+      const count = applyMenuOptions(options);
+      setMessage({ type: "success", text: `${count} complete menu items detected. Names, descriptions, prices and dietary labels will be shown to guests.` });
+    } catch (error) {
+      setMessage({ type: "error", text: error instanceof Error ? error.message : "The menu text could not be separated into courses." });
+    }
   }
 
   async function readUploadedMenu(file: File | undefined) {
@@ -302,7 +361,7 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
   async function createEvent(eventSubmit: React.FormEvent) {
     eventSubmit.preventDefault(); setLoading(true); setMessage(null);
     try {
-      const data = await readJson(fetch("/api/events", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...create, starters: splitLines(create.starters), mains: splitLines(create.mains), desserts: splitLines(create.desserts), hotDrinks: splitLines(create.hotDrinks) }) }));
+      const data = await readJson(fetch("/api/events", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...create, starters: parseMenuEditor(create.starters), mains: parseMenuEditor(create.mains), desserts: parseMenuEditor(create.desserts), hotDrinks: parseMenuEditor(create.hotDrinks) }) }));
       const createdEvent = data.event as MenuEvent;
       setPartyName(createdEvent.partyName); setEventDate(createdEvent.eventDate); setAccessCode(create.accessCode); setCreate(defaultCreate); setMode("responses"); setEvent(createdEvent); setOrders([]); setOwnedEvents((current) => [createdEvent, ...current]);
       setMessage({ type: "success", text: "Event created. Copy the guest link below; keep the organiser code private as a backup." });
@@ -345,7 +404,7 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
           <div className="field-stack"><Label htmlFor="create-code">Backup organiser code</Label><Input id="create-code" type="password" value={create.accessCode} onChange={(e) => setCreate({ ...create, accessCode: e.target.value })} placeholder="At least 6 characters" required /></div>
           <div className="field-stack"><Label htmlFor="brand-colour">Restaurant colour</Label><div className="colour-field"><Input id="brand-colour" type="color" value={create.brandColor} onChange={(e) => setCreate({ ...create, brandColor: e.target.value })} /><span>{create.brandColor}</span></div></div>
           <div className="field-stack full-span"><Label htmlFor="logo-url">Restaurant logo link <span>— optional</span></Label><Input id="logo-url" type="url" value={create.logoUrl} onChange={(e) => setCreate({ ...create, logoUrl: e.target.value })} placeholder="https://restaurant.co.uk/logo.png" /></div>
-          <div className="field-stack full-span"><Label htmlFor="menu-url">Restaurant menu link</Label><div className="inline-action"><Input id="menu-url" type="url" value={create.menuUrl} onChange={(e) => setCreate({ ...create, menuUrl: e.target.value })} placeholder="https://restaurant.co.uk/menu" /><Button type="button" variant="outline" onClick={importMenu} disabled={loading || !create.menuUrl}><Link2 /> Read web menu</Button></div></div>
+          <div className="field-stack full-span"><Label htmlFor="menu-url">Restaurant website or menu link</Label><div className="inline-action"><Input id="menu-url" type="url" value={create.menuUrl} onChange={(e) => setCreate({ ...create, menuUrl: e.target.value })} placeholder="https://restaurant.com" /><Button type="button" variant="outline" onClick={importMenu} disabled={loading || !create.menuUrl}><Link2 /> Find and read full menu</Button></div><p className="field-help">TableChoice checks the page, follows its real Menu link and can read linked PDFs and images.</p></div>
           <div className="menu-upload full-span">
             <div className="upload-copy"><Upload size={20} /><div><strong>Or read a PDF or image menu</strong><span>The file is read in your browser and is not stored by TableChoice.</span></div></div>
             <Input id="menu-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => readUploadedMenu(e.target.files?.[0])} disabled={loading} />
@@ -353,7 +412,7 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
             {menuProgress && <p className="menu-progress"><LoaderCircle className="spin" size={16} />{menuProgress}</p>}
           </div>
           {extractedText && <div className="field-stack full-span extracted-text"><Label htmlFor="extracted-menu">Extracted menu text</Label><Textarea id="extracted-menu" value={extractedText} onChange={(e) => setExtractedText(e.target.value)} rows={7} /><Button type="button" variant="outline" onClick={() => applyExtractedText()}><Sparkles />Detect course choices again</Button></div>}
-          {(["starters", "mains", "desserts", "hotDrinks"] as const).map((key) => <div className="field-stack" key={key}><Label htmlFor={key}>{key === "hotDrinks" ? "Tea / coffee" : key[0].toUpperCase() + key.slice(1)} <span>— one choice per line</span></Label><Textarea id={key} value={create[key]} onChange={(e) => setCreate({ ...create, [key]: e.target.value })} rows={5} placeholder={key === "mains" ? "Add at least one main course" : "One option per line"} /></div>)}
+          {(["starters", "mains", "desserts", "hotDrinks"] as const).map((key) => <div className="field-stack" key={key}><Label htmlFor={key}>{key === "hotDrinks" ? "Tea / coffee" : key[0].toUpperCase() + key.slice(1)} <span>— name | description | price</span></Label><Textarea id={key} value={create[key]} onChange={(e) => setCreate({ ...create, [key]: e.target.value })} rows={7} placeholder={key === "mains" ? "Grilled salmon | Lemon butter, greens and potatoes | $34" : "One complete menu item per line"} /><p className="field-help">Imported details stay together and appear as a proper menu card for guests.</p></div>)}
           <div className="full-span"><StatusMessage message={message} /></div>
           <Button className="primary-button full-span" type="submit" disabled={loading}>{loading ? <LoaderCircle className="spin" /> : <Plus />}Create event and guest link</Button>
         </form>
@@ -389,5 +448,5 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
 }
 
 export function TableChoiceApp({ organizerUser, defaultTab, today, startInCreate }: { organizerUser: OrganizerUser; defaultTab: "guest" | "organizer"; today: string; startInCreate: boolean }) {
-  return <main className="app-shell"><header className="topbar"><div className="brand-mark"><ChefHat size={21} /></div><span>TableChoice</span><p>Group meal pre-orders, sorted.</p></header><div className="page-grid"><aside className="story-panel"><div className="story-image" role="img" aria-label="An inviting historic pub dining room" /><div className="story-overlay" /><div className="story-copy"><p className="eyebrow light">One link. Every choice.</p><h1>No more chasing everyone’s dinner order.</h1><p>Guests choose for themselves. Organisers get one clean list ready to send to the venue.</p><div className="story-points"><span><Check /> Direct guest links and deadlines</span><span><Check /> PDF and image menu reading</span><span><Check /> Venue-ready CSV and PDF exports</span></div></div></aside><div className="workspace"><Tabs defaultValue={defaultTab} className="app-tabs"><TabsList className="tab-list"><TabsTrigger value="guest">Choose my meal</TabsTrigger><TabsTrigger value="organizer">I’m the organiser</TabsTrigger></TabsList><TabsContent value="guest"><GuestFlow /></TabsContent><TabsContent value="organizer"><OrganizerFlow organizerUser={organizerUser} today={today} startInCreate={startInCreate} /></TabsContent></Tabs><footer><span>Version 5.1 · Built for group bookings</span><span>Restaurant data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> · Menu choices must be confirmed with the venue</span></footer></div></div></main>;
+  return <main className="app-shell"><header className="topbar"><div className="brand-mark"><ChefHat size={21} /></div><span>TableChoice</span><p>Group meal pre-orders, sorted.</p></header><div className="page-grid"><aside className="story-panel"><div className="story-image" role="img" aria-label="An inviting historic pub dining room" /><div className="story-overlay" /><div className="story-copy"><p className="eyebrow light">One link. Every choice.</p><h1>No more chasing everyone’s dinner order.</h1><p>Guests choose for themselves. Organisers get one clean list ready to send to the venue.</p><div className="story-points"><span><Check /> Direct guest links and deadlines</span><span><Check /> Full website, PDF and image menu reading</span><span><Check /> Venue-ready CSV and PDF exports</span></div></div></aside><div className="workspace"><Tabs defaultValue={defaultTab} className="app-tabs"><TabsList className="tab-list"><TabsTrigger value="guest">Choose my meal</TabsTrigger><TabsTrigger value="organizer">I’m the organiser</TabsTrigger></TabsList><TabsContent value="guest"><GuestFlow /></TabsContent><TabsContent value="organizer"><OrganizerFlow organizerUser={organizerUser} today={today} startInCreate={startInCreate} /></TabsContent></Tabs><footer><span>Version 5.2 · Built for group bookings</span><span>Restaurant data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> · Menu details must be confirmed with the venue</span></footer></div></div></main>;
 }

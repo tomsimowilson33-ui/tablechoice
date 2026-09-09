@@ -84,11 +84,40 @@ test("renders sidebar skeletons deterministically", async () => {
   assert.match(first, /--skeleton-width:70%/);
 });
 
-test("separates extracted menu text into courses", async () => {
+test("separates menu text into complete structured items", async () => {
   const { parseMenuText } = await vite.ssrLoadModule("/lib/menu-reader-client.ts");
-  const menu = parseMenuText("Starters\nTomato soup £7.50\nMains\nMushroom pie £16.00\nDesserts\nLemon tart £8.00");
+  const menu = parseMenuText("Starters\nTomato soup £7.50\nRoasted tomato, basil, sourdough (V)\nMains\nMushroom pie £16.00\nLeek, thyme and mash (VG)\nDesserts\nLemon tart £8.00");
 
-  assert.deepEqual(menu.starters, ["Tomato soup"]);
-  assert.deepEqual(menu.mains, ["Mushroom pie"]);
-  assert.deepEqual(menu.desserts, ["Lemon tart"]);
+  assert.deepEqual(menu.starters, [{ name: "Tomato soup", description: "Roasted tomato, basil, sourdough (V)", price: "£7.50", dietary: ["Vegetarian"] }]);
+  assert.deepEqual(menu.mains, [{ name: "Mushroom pie", description: "Leek, thyme and mash (VG)", price: "£16.00", dietary: ["Vegan"] }]);
+  assert.deepEqual(menu.desserts, [{ name: "Lemon tart", price: "£8.00" }]);
+});
+
+test("keeps manually entered item descriptions and prices together", async () => {
+  const { parseMenuEditor, menuItemValue } = await vite.ssrLoadModule("/lib/menu.ts");
+  const [item] = parseMenuEditor("Grilled salmon | Lemon butter, greens and potatoes | $34");
+  assert.deepEqual(item, { name: "Grilled salmon", description: "Lemon butter, greens and potatoes", price: "$34" });
+  assert.equal(menuItemValue(item), "Grilled salmon — $34");
+});
+
+test("finds a restaurant's linked menu and reads structured website menu data", async () => {
+  const { discoverMenuUrls, extractMenuOptionsFromHtml } = await vite.ssrLoadModule("/app/api/menu-import/route.ts");
+  const homepage = '<main><a href="/documents/seasonal-menus.pdf">View our menu</a></main>';
+  assert.deepEqual(discoverMenuUrls(homepage, "https://restaurant.example/visit"), ["https://restaurant.example/documents/seasonal-menus.pdf"]);
+
+  const menuPage = `<script type="application/ld+json">${JSON.stringify({
+    "@type": "Menu",
+    hasMenuSection: [{
+      "@type": "MenuSection",
+      name: "Mains",
+      hasMenuItem: [
+        { "@type": "MenuItem", name: "Garden risotto", description: "Peas, herbs and parmesan (V)", offers: { price: "18.50", priceCurrency: "GBP" } },
+        { "@type": "MenuItem", name: "Roast chicken", description: "Potatoes and seasonal greens", offers: { price: "24", priceCurrency: "GBP" } },
+        { "@type": "MenuItem", name: "Grilled fish", description: "Lemon, capers and salad", offers: { price: "26", priceCurrency: "GBP" } },
+      ],
+    }],
+  })}</script>`;
+  const options = extractMenuOptionsFromHtml(menuPage);
+  assert.deepEqual(options.mains[0], { name: "Garden risotto", description: "Peas, herbs and parmesan (V)", price: "£18.50", dietary: ["Vegetarian"] });
+  assert.equal(options.mains.length, 3);
 });

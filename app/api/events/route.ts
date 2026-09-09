@@ -2,13 +2,15 @@ import { and, desc, eq } from "drizzle-orm";
 import { ensureDatabase, getDb } from "../../../db";
 import { events } from "../../../db/schema";
 import { generateSalt, hashAccessCode, normalizeKey, publicEvent } from "../../../lib/events";
+import { normalizeMenuItem, type MenuItem } from "../../../lib/menu";
 import { getAccountUser, sameOriginRequest } from "../../account-auth";
 
-type CreateEventPayload = { partyName?: string; eventDate?: string; venueName?: string; venueAddress?: string; osmPlaceId?: string; menuUrl?: string; responseDeadline?: string; brandColor?: string; logoUrl?: string; accessCode?: string; starters?: string[]; mains?: string[]; desserts?: string[]; hotDrinks?: string[] };
+type CreateEventPayload = { partyName?: string; eventDate?: string; venueName?: string; venueAddress?: string; osmPlaceId?: string; menuUrl?: string; responseDeadline?: string; brandColor?: string; logoUrl?: string; accessCode?: string; starters?: unknown[]; mains?: unknown[]; desserts?: unknown[]; hotDrinks?: unknown[] };
 
-function cleanOptions(values: unknown, noChoice: string) {
-  const cleaned = Array.isArray(values) ? values.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean).slice(0, 80) : [];
-  return cleaned.includes(noChoice) ? cleaned : [noChoice, ...cleaned];
+function cleanOptions(values: unknown, noChoice?: string) {
+  const cleaned = Array.isArray(values) ? values.map(normalizeMenuItem).filter((item): item is MenuItem => Boolean(item)).slice(0, 80) : [];
+  if (!noChoice || cleaned.some((item) => item.name === noChoice)) return cleaned;
+  return [{ name: noChoice }, ...cleaned].slice(0, 80);
 }
 
 export async function GET(request: Request) {
@@ -62,7 +64,7 @@ export async function POST(request: Request) {
     const eventDate = payload.eventDate?.trim() ?? "";
     const venueName = payload.venueName?.trim().slice(0, 100) ?? "";
     const accessCode = payload.accessCode?.trim() ?? "";
-    const mains = (Array.isArray(payload.mains) ? payload.mains : []).filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean).slice(0, 80);
+    const mains = cleanOptions(payload.mains);
 
     if (!partyName || !venueName || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) return Response.json({ error: "Party, venue and a valid date are required." }, { status: 400 });
     const today = new Date().toISOString().slice(0, 10);

@@ -95,14 +95,15 @@ test("built Worker completes the account, event and guest-order journey on D1", 
         venueName: "Test Restaurant",
         responseDeadline: "2030-07-01",
         accessCode: "TABLE10",
-        starters: ["Soup"],
-        mains: ["Pie", "Pasta"],
-        desserts: ["Cheesecake"],
-        hotDrinks: ["Tea", "Coffee"],
+        starters: [{ name: "Soup", description: "Roasted tomato and basil", price: "$12", dietary: ["Vegetarian"] }],
+        mains: [{ name: "Pie", description: "Mushroom, leek and mash", price: "$24", dietary: ["Vegetarian"] }, { name: "Pasta", price: "$22" }],
+        desserts: [{ name: "Cheesecake", description: "Berries and cream", price: "$11" }],
+        hotDrinks: [{ name: "Tea", price: "$4" }, { name: "Coffee", price: "$5" }],
       }),
     });
     const created = await json(eventResponse);
     assert.equal(created.event.partyName, "Integration Party");
+    assert.deepEqual(created.event.mains[0], { name: "Pie", description: "Mushroom, leek and mash", price: "$24", dietary: ["Vegetarian"] });
 
     const found = await json(await mf.dispatchFetch(`${origin}/api/events?party=Integration%20Party&date=${eventDate}`));
     assert.equal(found.event.id, created.event.id);
@@ -110,13 +111,13 @@ test("built Worker completes the account, event and guest-order journey on D1", 
     await json(await mf.dispatchFetch(`${origin}/api/orders`, {
       method: "POST",
       headers: { "content-type": "application/json", origin },
-      body: JSON.stringify({ eventId: created.event.id, guestName: "Alex Guest", guestEmail: "alex@example.test", starter: "Soup", main: "Pie", dessert: "Cheesecake", hotDrink: "Tea", dietaryNotes: "Vegetarian" }),
+      body: JSON.stringify({ eventId: created.event.id, guestName: "Alex Guest", guestEmail: "alex@example.test", starter: "Soup — $12", main: "Pie — $24", dessert: "Cheesecake — $11", hotDrink: "Tea — $4", dietaryNotes: "Vegetarian" }),
     }));
 
     const orders = await json(await mf.dispatchFetch(`${origin}/api/orders?eventId=${created.event.id}&code=TABLE10`));
     assert.equal(orders.orders.length, 1);
     assert.equal(orders.orders[0].guestName, "Alex Guest");
-    assert.equal(orders.orders[0].main, "Pie");
+    assert.equal(orders.orders[0].main, "Pie — $24");
   } finally {
     await mf.dispose();
   }
