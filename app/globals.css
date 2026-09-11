@@ -22,7 +22,7 @@
 * { box-sizing: border-box; }
 html { background: var(--background); }
 body { margin: 0; min-width: 320px; background: var(--background); color: var(--foreground); font-family: "Avenir Next", Avenir, "Segoe UI", sans-serif; }
-button, input, textarea { font: inherit; }
+button, input, textarea, select { font: inherit; }
 .app-shell { min-height: 100vh; }
 .topbar { height: 68px; display: flex; align-items: center; gap: 11px; padding: 0 3vw; background: #fff; border-bottom: 1px solid rgba(23,63,50,.12); font-weight: 750; letter-spacing: -.01em; }
 .topbar p { margin: 0 0 0 auto; color: #738079; font-size: .88rem; font-weight: 500; }
@@ -58,7 +58,9 @@ h2, h3, p { overflow-wrap: anywhere; }
 .field-stack { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .field-stack label { color: #243a31; font-size: .9rem; font-weight: 700; }
 .field-stack label span { color: #78837e; font-weight: 500; }
-.field-stack input, .field-stack textarea, .menu-select { width: 100%; min-height: 46px; border-color: #cfd8d2; border-radius: 11px; background: #fbfcfb; color: #17231f; font-size: 1rem; box-shadow: none; }
+.field-stack input, .field-stack textarea, .menu-select, .native-select { width: 100%; min-height: 46px; border: 1px solid #cfd8d2; border-radius: 11px; background: #fbfcfb; color: #17231f; font-size: 1rem; box-shadow: none; }
+.native-select { padding: 0 38px 0 13px; cursor: pointer; }
+.native-select:focus { outline: 3px solid rgba(60,123,100,.18); border-color: #69917f; }
 .field-stack textarea { min-height: 94px; resize: vertical; }
 .menu-select { justify-content: space-between; padding: 0 13px; }
 .menu-popover { max-width: min(460px, calc(100vw - 30px)); }
@@ -101,9 +103,15 @@ h2, h3, p { overflow-wrap: anywhere; }
 .guest-order-workspace { display: grid; grid-template-columns: minmax(0, 1.18fr) minmax(360px, .82fr); align-items: start; gap: 22px; }
 .menu-viewer-card, .choice-wizard { min-width: 0; border: 1px solid #dce4df; border-radius: 16px; background: #fff; }
 .menu-viewer-card { position: sticky; top: 18px; overflow: hidden; box-shadow: 0 12px 30px rgba(31,58,46,.07); }
+.reservation-context { display: flex; align-items: center; gap: 8px; padding: 12px 17px; border-bottom: 1px solid #d9e4de; background: #eaf3ee; color: #355747; font-size: .84rem; line-height: 1.4; }
+.reservation-context svg { flex: 0 0 auto; color: var(--event-brand, #173f32); }
 .menu-viewer-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 17px 18px; border-bottom: 1px solid #e0e6e2; background: #f7f9f7; }
 .menu-viewer-heading h3 { margin-top: 2px; font-family: Georgia, "Times New Roman", serif; font-size: 1.18rem; font-weight: 600; }
 .menu-viewer-heading a, .attached-menu-link { display: inline-flex; align-items: center; gap: 6px; color: #205c45; font-size: .82rem; font-weight: 750; text-decoration: none; }
+.menu-picker { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 6px 12px; padding: 13px 17px; border-bottom: 1px solid #e0e6e2; background: #fbfcfb; }
+.menu-picker label { color: #294137; font-size: .8rem; font-weight: 750; }
+.menu-picker select { min-width: 0; height: 40px; padding: 0 34px 0 11px; border: 1px solid #cbd7d0; border-radius: 9px; background: white; color: #21372e; font-weight: 650; }
+.menu-picker small { grid-column: 2; color: #748078; font-size: .7rem; line-height: 1.4; }
 .menu-viewer-card iframe { width: 100%; height: min(720px, 70vh); display: block; border: 0; background: #f2f3f2; }
 .menu-viewer-help { margin: 0; padding: 11px 16px; border-top: 1px solid #e0e6e2; background: #fbfcfb; color: #6d7973; font-size: .78rem; line-height: 1.5; }
 .menu-viewer-empty { position: static; min-height: 420px; display: grid; place-content: center; justify-items: center; padding: 34px; color: #68766f; text-align: center; }
@@ -143,6 +151,17 @@ h2, h3, p { overflow-wrap: anywhere; }
 .review-step { min-height: 500px; }
 .code-input { -webkit-text-security: disc; }
 .attached-menu-link { align-self: flex-start; margin-top: 4px; }
+.attached-menus { display: grid; gap: 9px; padding: 16px; border: 1px solid #dbe3de; border-radius: 14px; background: #f7f9f7; }
+.attached-menus-heading strong, .attached-menus-heading span { display: block; }
+.attached-menus-heading strong { color: #294037; font-size: .92rem; }
+.attached-menus-heading span { margin-top: 3px; color: #748078; font-size: .77rem; }
+.attached-menu-row { display: grid; grid-template-columns: auto minmax(0,1fr) minmax(145px,.55fr) auto; align-items: center; gap: 10px; padding: 10px; border: 1px solid #dee5e0; border-radius: 11px; background: white; }
+.attached-menu-row > svg { color: #2a654b; }
+.attached-menu-row > div { min-width: 0; }
+.attached-menu-row input { min-height: 40px; }
+.attached-menu-row a { display: inline-flex; align-items: center; gap: 4px; margin-top: 5px; color: #286149; font-size: .72rem; font-weight: 700; text-decoration: none; }
+.native-select.compact { min-height: 40px; font-size: .82rem; }
+.remove-menu { padding: 8px; border: 0; background: transparent; color: #9b3329; font-size: .74rem; font-weight: 750; cursor: pointer; }
 .course-selector { margin: 4px 0 0; padding: 18px; border: 1px solid #dbe3de; border-radius: 15px; background: #f7f9f7; }
 .course-selector legend { padding: 0 6px; color: #243a31; font-family: Georgia, "Times New Roman", serif; font-size: 1.2rem; font-weight: 600; }
 .course-selector > p { margin: -2px 0 14px; color: #6f7b75; font-size: .84rem; line-height: 1.5; }
@@ -273,6 +292,10 @@ footer a { color: #60736a; text-decoration: underline; text-underline-offset: 2p
   .panel-heading.between > button { width: 100%; }
   .menu-link { margin-top: -6px; }
   .inline-action { flex-direction: column; }
+  .attached-menu-row { grid-template-columns: auto minmax(0,1fr); align-items: start; }
+  .attached-menu-row .native-select, .attached-menu-row .remove-menu { grid-column: 2; }
+  .menu-picker { grid-template-columns: 1fr; }
+  .menu-picker small { grid-column: 1; }
   .owned-events > div { grid-template-columns: 1fr; }
   .share-card { align-items: stretch; flex-direction: column; }
   .share-card button { width: 100%; }

@@ -11,6 +11,8 @@ export const events = sqliteTable(
     venueAddress: text("venue_address"),
     osmPlaceId: text("osm_place_id"),
     menuUrl: text("menu_url"),
+    menuLinks: text("menu_links").notNull().default("[]"),
+    mealType: text("meal_type").notNull().default("dinner"),
     responseDeadline: text("response_deadline"),
     organizerUserId: text("organizer_user_id"),
     organizerEmail: text("organizer_email"),

@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import type { MenuCourseKey, MenuEvent } from "@/lib/events";
+import type { EventMenu, MealType, MenuCourseKey, MenuEvent, MenuKind } from "@/lib/events";
 import { createPasswordSalt, derivePasswordProof, PASSWORD_PROOF_ITERATIONS, PASSWORD_PROOF_VERSION } from "@/lib/password-proof";
 
 type GuestOrder = { id: string; guestName: string; guestEmail: string | null; starter: string; main: string; dessert: string; hotDrink: string; dietaryNotes: string; updatedAt: number };
@@ -23,7 +23,20 @@ const COURSE_DETAILS: Record<MenuCourseKey, { label: string; shortLabel: string;
   dessert: { label: "Dessert", shortLabel: "Dessert", prompt: "Choose your dessert", placeholder: "Type the exact dessert name from the menu", orderField: "dessert" },
   hotDrink: { label: "Drink", shortLabel: "Drink", prompt: "Choose your drink", placeholder: "Type the exact drink name from the menu", orderField: "hotDrink" },
 };
-const defaultCreate: { venueName: string; venueAddress: string; osmPlaceId: string; partyName: string; eventDate: string; responseDeadline: string; menuUrl: string; accessCode: string; brandColor: string; logoUrl: string; enabledCourses: MenuCourseKey[] } = { venueName: "", venueAddress: "", osmPlaceId: "", partyName: "", eventDate: "", responseDeadline: "", menuUrl: "", accessCode: "", brandColor: "#173f32", logoUrl: "", enabledCourses: [...ALL_COURSES] };
+const MEAL_TYPE_LABELS: Record<MealType, string> = { breakfast: "Breakfast", brunch: "Brunch", lunch: "Lunch", dinner: "Dinner", supper: "Supper", afternoonTea: "Afternoon tea", highTea: "High tea", drinksOnly: "Drinks only", other: "Other meal" };
+const MENU_KIND_LABELS: Record<MenuKind, string> = { food: "Food menu", breakfast: "Breakfast menu", brunch: "Brunch menu", lunch: "Lunch menu", dinner: "Dinner menu", dessert: "Dessert menu", drinks: "Drinks menu", other: "Other menu" };
+const defaultCreate: { venueName: string; venueAddress: string; osmPlaceId: string; partyName: string; eventDate: string; responseDeadline: string; menuUrl: string; menus: EventMenu[]; mealType: "" | MealType; accessCode: string; brandColor: string; logoUrl: string; enabledCourses: MenuCourseKey[] } = { venueName: "", venueAddress: "", osmPlaceId: "", partyName: "", eventDate: "", responseDeadline: "", menuUrl: "", menus: [], mealType: "", accessCode: "", brandColor: "#173f32", logoUrl: "", enabledCourses: [...ALL_COURSES] };
+
+function inferredMenuKind(label: string): MenuKind {
+  const text = label.toLowerCase();
+  if (/drink|beverage|wine|cocktail|bar/.test(text)) return "drinks";
+  if (/dessert|sweet/.test(text)) return "dessert";
+  if (/breakfast/.test(text)) return "breakfast";
+  if (/brunch/.test(text)) return "brunch";
+  if (/lunch/.test(text)) return "lunch";
+  if (/dinner/.test(text)) return "dinner";
+  return "food";
+}
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(`${value}T12:00:00`));
@@ -115,10 +128,38 @@ function menuPreviewUrl(menuUrl: string) {
   }
 }
 
-function MenuViewer({ event }: { event: MenuEvent }) {
-  if (!event.menuUrl) return <aside className="menu-viewer-card menu-viewer-empty"><BookOpen size={30} /><h3>Menu not attached</h3><p>Ask your organiser for the restaurant menu before choosing.</p></aside>;
-  const previewUrl = menuPreviewUrl(event.menuUrl);
-  return <aside className="menu-viewer-card"><div className="menu-viewer-heading"><div><p className="eyebrow">Original menu</p><h3>Look at the menu while you choose</h3></div><a href={event.menuUrl} target="_blank" rel="noreferrer">Open full screen <ExternalLink size={15} /></a></div><iframe src={previewUrl} title={`${event.venueName} menu`} loading="eager" /><p className="menu-viewer-help">If the restaurant blocks the preview, use <strong>Open full screen</strong>. Return here after checking the item name.</p></aside>;
+function preferredMenuIndex(menus: EventMenu[], course: MenuCourseKey | null, mealType: MealType) {
+  const preferredKinds: MenuKind[] = course === "hotDrink"
+    ? ["drinks", "food"]
+    : course === "dessert"
+      ? ["dessert", "drinks", mealType === "dinner" ? "dinner" : "food", "food"]
+      : [mealType === "breakfast" ? "breakfast" : mealType === "brunch" ? "brunch" : mealType === "lunch" ? "lunch" : mealType === "dinner" || mealType === "supper" ? "dinner" : "food", "food"];
+  for (const kind of preferredKinds) {
+    const index = menus.findIndex((menu) => menu.kind === kind);
+    if (index >= 0) return index;
+  }
+  return 0;
+}
+
+function MenuViewer({ event, currentCourse }: { event: MenuEvent; currentCourse: MenuCourseKey | null }) {
+  const menus = event.menus?.length ? event.menus : event.menuUrl ? [{ label: "Restaurant menu", kind: "food" as const, url: event.menuUrl }] : [];
+  const [selectedMenuIndex, setSelectedMenuIndex] = useState(() => preferredMenuIndex(menus, currentCourse, event.mealType));
+  const menuSignature = menus.map((menu) => `${menu.kind}:${menu.url}`).join("|");
+
+  useEffect(() => {
+    if (currentCourse) setSelectedMenuIndex(preferredMenuIndex(menus, currentCourse, event.mealType));
+  }, [currentCourse, event.id, event.mealType, menuSignature]);
+
+  if (!menus.length) return <aside className="menu-viewer-card menu-viewer-empty"><BookOpen size={30} /><h3>Menu not attached</h3><p>Ask your organiser for the restaurant menu before choosing.</p></aside>;
+  const selectedMenu = menus[Math.min(selectedMenuIndex, menus.length - 1)] ?? menus[0];
+  const previewUrl = menuPreviewUrl(selectedMenu.url);
+  return <aside className="menu-viewer-card">
+    <div className="reservation-context"><CalendarDays size={17} /><span>Keep in mind: this is a <strong>{MEAL_TYPE_LABELS[event.mealType].toLowerCase()} reservation</strong>.</span></div>
+    <div className="menu-viewer-heading"><div><p className="eyebrow">Original restaurant menus</p><h3>Look at the menu while you choose</h3></div><a href={selectedMenu.url} target="_blank" rel="noreferrer">Open full screen <ExternalLink size={15} /></a></div>
+    {menus.length > 1 && <div className="menu-picker"><Label htmlFor="guest-menu-picker">Menu shown</Label><select id="guest-menu-picker" value={selectedMenuIndex} onChange={(eventChange) => setSelectedMenuIndex(Number(eventChange.target.value))}>{menus.map((menu, index) => <option value={index} key={`${menu.url}-${index}`}>{menu.label}</option>)}</select><small>TableChoice switches menus for each step, but you can choose any menu.</small></div>}
+    <iframe src={previewUrl} title={`${event.venueName} — ${selectedMenu.label}`} loading="eager" />
+    <p className="menu-viewer-help">If the restaurant blocks the preview, use <strong>Open full screen</strong>. You can change the menu above at any time.</p>
+  </aside>;
 }
 
 function EventBrand({ event }: { event: MenuEvent }) {
@@ -226,7 +267,7 @@ function GuestFlow() {
       </div>
       {closed && <div className="closed-banner">The response deadline has passed. Contact your organiser if you need to make a change.</div>}
       <div className="guest-order-workspace">
-        <MenuViewer event={event} />
+        <MenuViewer event={event} currentCourse={currentCourse} />
         <form className="choice-wizard" onSubmit={submitChoice}>
           <div className="guest-identity-grid">
             <div className="field-stack"><Label htmlFor="guest-name">Your full name</Label><Input id="guest-name" value={guestName} onChange={(e) => setGuestName(e.target.value)} placeholder="Enter your name" autoComplete="name" required /></div>
@@ -271,6 +312,7 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
   const [venueSearched, setVenueSearched] = useState(false);
   const [venueProvider, setVenueProvider] = useState<"google" | "openstreetmap" | null>(null);
   const [menuProgress, setMenuProgress] = useState("");
+  const [lookupUnlocked, setLookupUnlocked] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<Message>(null);
 
@@ -314,7 +356,7 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
       for (const order of orders) { const value = order[details.orderField]; counts.set(value, (counts.get(value) ?? 0) + 1); }
       for (const [choice, quantity] of counts) totals.push([details.label, choice, quantity]);
     }
-    const rows: Array<Array<string | number>> = [["TABLECHOICE VENUE PRE-ORDER"], ["Venue", event.venueName], ["Address", event.venueAddress ?? ""], ["Party", event.partyName], ["Meal date", formatDate(event.eventDate)], ["Guests", orders.length], [], ...totals, [], ["GUEST ORDERS"], ["Guest", "Email", ...courses.map((course) => COURSE_DETAILS[course].label), "Dietary requirements"], ...orders.map((order) => [order.guestName, order.guestEmail ?? "", ...courses.map((course) => order[COURSE_DETAILS[course].orderField]), order.dietaryNotes || "None"])];
+    const rows: Array<Array<string | number>> = [["TABLECHOICE VENUE PRE-ORDER"], ["Venue", event.venueName], ["Address", event.venueAddress ?? ""], ["Party", event.partyName], ["Reservation meal", MEAL_TYPE_LABELS[event.mealType]], ["Meal date", formatDate(event.eventDate)], ["Guests", orders.length], [], ...totals, [], ["GUEST ORDERS"], ["Guest", "Email", ...courses.map((course) => COURSE_DETAILS[course].label), "Dietary requirements"], ...orders.map((order) => [order.guestName, order.guestEmail ?? "", ...courses.map((course) => order[COURSE_DETAILS[course].orderField]), order.dietaryNotes || "None"])];
     const blob = new Blob([rows.map((row) => row.map(csvCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
     const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `${event.partyName.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${event.eventDate}-venue-order.csv`; link.click(); URL.revokeObjectURL(link.href);
   }
@@ -343,10 +385,12 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
   async function importMenu() {
     setLoading(true); setMessage(null); setMenuProgress("Finding the restaurant’s original menu…");
     try {
-      const data = await readJson(fetch("/api/menu-import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: create.menuUrl }) }));
-      const actualMenuUrl = typeof data.documentUrl === "string" ? data.documentUrl : typeof data.sourceUrl === "string" ? data.sourceUrl : create.menuUrl;
-      setCreate((current) => ({ ...current, menuUrl: actualMenuUrl }));
-      setMessage({ type: "success", text: "The original restaurant menu is linked. Guests will see it beside their choice form." });
+      const data = await readJson(fetch("/api/menu-import", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: create.menuUrl, venueHint: `${create.venueName} ${create.venueAddress}` }) }));
+      const discovered = Array.isArray(data.menus) ? data.menus.filter((menu): menu is EventMenu => Boolean(menu && typeof menu === "object" && typeof (menu as EventMenu).url === "string")) : [];
+      const actualMenuUrl = discovered[0]?.url ?? (typeof data.documentUrl === "string" ? data.documentUrl : typeof data.sourceUrl === "string" ? data.sourceUrl : create.menuUrl);
+      const discoveredMenus = discovered.length ? discovered : [{ label: "Restaurant menu", kind: inferredMenuKind(actualMenuUrl), url: actualMenuUrl } as EventMenu];
+      setCreate((current) => ({ ...current, menuUrl: actualMenuUrl, menus: [...new Map(discoveredMenus.map((menu) => [menu.url, menu])).values()] }));
+      setMessage({ type: "success", text: `${discoveredMenus.length} ${discoveredMenus.length === 1 ? "menu was" : "menus were"} found. Guests can switch between every attached menu.` });
     } catch (error) {
       setMessage({ type: "error", text: error instanceof Error ? error.message : "The menu link could not be found." });
     } finally { setLoading(false); setMenuProgress(""); }
@@ -359,8 +403,10 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
       const data = await readJson(fetch(`/api/menu-document?fileName=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": file.type }, body: file }));
       if (typeof data.documentUrl !== "string") throw new Error("The uploaded menu link was not returned.");
       const documentUrl = new URL(data.documentUrl, window.location.origin).toString();
-      setCreate((current) => ({ ...current, menuUrl: documentUrl }));
-      setMessage({ type: "success", text: `${file.name} is attached. Guests will see this exact menu file while entering their choices.` });
+      const kind = inferredMenuKind(file.name);
+      const attached: EventMenu = { label: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim() || MENU_KIND_LABELS[kind], kind, url: documentUrl };
+      setCreate((current) => ({ ...current, menuUrl: current.menus.length ? current.menuUrl : documentUrl, menus: [...new Map([...current.menus, attached].map((menu) => [menu.url, menu])).values()] }));
+      setMessage({ type: "success", text: `${file.name} is attached. You can add more menu files before creating the event.` });
     } catch (error) {
       setMessage({ type: "error", text: error instanceof Error ? error.message : "The file could not be saved." });
     } finally { setLoading(false); setMenuProgress(""); }
@@ -389,7 +435,7 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
         detailError = error instanceof Error ? error.message : "Its website could not be loaded automatically.";
       }
     }
-    setCreate((current) => ({ ...current, venueName: venue.name, venueAddress: venue.address, osmPlaceId: venue.placeId, menuUrl: venue.menuUrl || website || current.menuUrl }));
+    setCreate((current) => ({ ...current, venueName: venue.name, venueAddress: venue.address, osmPlaceId: venue.placeId, menuUrl: venue.menuUrl || website || "", menus: [] }));
     setVenues([]); setVenueSearched(false); setVenueProvider(null);
     setMessage(detailError
       ? { type: "error", text: `${venue.name} was selected. ${detailError}` }
@@ -438,13 +484,15 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
           </div>
           <div className="field-stack"><Label htmlFor="venue">Venue name</Label><Input id="venue" name="eventVenueName" value={create.venueName} onChange={(e) => setCreate({ ...create, venueName: e.target.value })} placeholder="e.g. Riverside Bistro" autoComplete="organization" required /></div>
           <div className="field-stack"><Label htmlFor="create-party">Party name</Label><Input id="create-party" name="eventPartyName" value={create.partyName} onChange={(e) => setCreate({ ...create, partyName: e.target.value })} placeholder="e.g. Smith Party" autoComplete="off" data-form-type="other" required /></div>
+          <div className="field-stack"><Label htmlFor="meal-type">Reservation meal</Label><select id="meal-type" className="native-select" value={create.mealType} onChange={(e) => setCreate({ ...create, mealType: e.target.value as MealType })} required><option value="" disabled>Choose meal type</option>{(Object.keys(MEAL_TYPE_LABELS) as MealType[]).map((type) => <option value={type} key={type}>{MEAL_TYPE_LABELS[type]}</option>)}</select><p className="field-help">Guests will be reminded which meal this booking is for.</p></div>
           <div className="field-stack full-span"><Label htmlFor="venue-address">Venue address</Label><Input id="venue-address" name="eventVenueAddress" value={create.venueAddress} onChange={(e) => setCreate({ ...create, venueAddress: e.target.value, osmPlaceId: "" })} placeholder="Filled after restaurant search, or enter it manually" autoComplete="street-address" data-form-type="other" data-1p-ignore="true" data-lpignore="true" /></div>
           <div className="field-stack"><Label htmlFor="create-date">Meal date</Label><Input id="create-date" type="date" min={today} value={create.eventDate} onChange={(e) => setCreate({ ...create, eventDate: e.target.value })} required /></div>
           <div className="field-stack"><Label htmlFor="create-deadline">Choice deadline</Label><Input id="create-deadline" type="date" min={today} value={create.responseDeadline} max={create.eventDate || undefined} onChange={(e) => setCreate({ ...create, responseDeadline: e.target.value })} /><p className="field-help">After this date, guests are asked to contact you.</p></div>
           <div className="field-stack"><Label htmlFor="create-code">Backup organiser code</Label><Input id="create-code" name="eventBackupAccessCode" type="text" className="code-input" value={create.accessCode} onChange={(e) => setCreate({ ...create, accessCode: e.target.value })} placeholder="At least 6 characters" autoComplete="off" data-form-type="other" data-1p-ignore="true" data-lpignore="true" required /><p className="field-help">Keep this private. It is only a backup for opening responses.</p></div>
           <div className="field-stack"><Label htmlFor="brand-colour">Restaurant colour</Label><div className="colour-field"><Input id="brand-colour" type="color" value={create.brandColor} onChange={(e) => setCreate({ ...create, brandColor: e.target.value })} /><span>{create.brandColor}</span></div></div>
           <div className="field-stack full-span"><Label htmlFor="logo-url">Restaurant logo link <span>— optional</span></Label><Input id="logo-url" type="url" value={create.logoUrl} onChange={(e) => setCreate({ ...create, logoUrl: e.target.value })} placeholder="https://restaurant.co.uk/logo.png" /></div>
-          <div className="field-stack full-span"><Label htmlFor="menu-url">Restaurant website or menu link</Label><div className="inline-action"><Input id="menu-url" name="eventMenuUrl" type="url" value={create.menuUrl} onChange={(e) => setCreate({ ...create, menuUrl: e.target.value })} placeholder="https://restaurant.com/menu" autoComplete="url" required /><Button type="button" variant="outline" onClick={importMenu} disabled={loading || !create.menuUrl}><Link2 /> Find actual menu</Button></div><p className="field-help">TableChoice follows the restaurant website to its menu page or menu file. Guests view that original menu while choosing.</p>{create.menuUrl && <a className="attached-menu-link" href={create.menuUrl} target="_blank" rel="noreferrer"><FileText size={16} />Preview attached menu <ExternalLink size={14} /></a>}</div>
+          <div className="field-stack full-span"><Label htmlFor="menu-url">Restaurant website or menu link</Label><div className="inline-action"><Input id="menu-url" name="eventMenuUrl" type="url" value={create.menuUrl} onChange={(e) => setCreate({ ...create, menuUrl: e.target.value, menus: [] })} placeholder="https://restaurant.com/menu" autoComplete="url" required /><Button type="button" variant="outline" onClick={importMenu} disabled={loading || !create.menuUrl}><Link2 /> Find all menus</Button></div><p className="field-help">TableChoice checks the restaurant website for food, drinks, dessert, breakfast, lunch and dinner menus.</p></div>
+          {create.menus.length > 0 && <div className="attached-menus full-span"><div className="attached-menus-heading"><div><strong>{create.menus.length} {create.menus.length === 1 ? "menu" : "menus"} attached</strong><span>Check each label and type. Guests can still switch menus themselves.</span></div></div>{create.menus.map((menu, index) => <div className="attached-menu-row" key={`${menu.url}-${index}`}><FileText size={18} /><div><Input aria-label={`Menu ${index + 1} label`} value={menu.label} onChange={(e) => setCreate((current) => ({ ...current, menus: current.menus.map((item, itemIndex) => itemIndex === index ? { ...item, label: e.target.value } : item) }))} maxLength={80} /><a href={menu.url} target="_blank" rel="noreferrer">Preview <ExternalLink size={13} /></a></div><select aria-label={`Menu ${index + 1} type`} className="native-select compact" value={menu.kind} onChange={(e) => setCreate((current) => ({ ...current, menus: current.menus.map((item, itemIndex) => itemIndex === index ? { ...item, kind: e.target.value as MenuKind } : item) }))}>{(Object.keys(MENU_KIND_LABELS) as MenuKind[]).map((kind) => <option value={kind} key={kind}>{MENU_KIND_LABELS[kind]}</option>)}</select><button type="button" className="remove-menu" onClick={() => setCreate((current) => { const menus = current.menus.filter((_, itemIndex) => itemIndex !== index); return { ...current, menus, menuUrl: menus[0]?.url ?? "" }; })}>Remove</button></div>)}</div>}
           <div className="menu-upload full-span">
             <div className="upload-copy"><Upload size={20} /><div><strong>Or attach a PDF or image menu</strong><span>Guests will see the exact uploaded file. Maximum size: 6 MB.</span></div></div>
             <Input id="menu-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => readUploadedMenu(e.target.files?.[0])} disabled={loading} />
@@ -453,7 +501,7 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
           </div>
           <fieldset className="course-selector full-span"><legend>Choice sections</legend><p>All sections are included by default. Untick anything the restaurant or event does not need.</p><div>{ALL_COURSES.map((course) => { const inputId = `course-${course}`; const checked = create.enabledCourses.includes(course); return <label htmlFor={inputId} key={course} className={checked ? "selected" : ""}><Checkbox id={inputId} type="button" checked={checked} onCheckedChange={(next) => setCreate((current) => ({ ...current, enabledCourses: next === true ? [...current.enabledCourses, course].filter((value, index, values) => values.indexOf(value) === index) : current.enabledCourses.filter((value) => value !== course) }))} /><span><strong>{COURSE_DETAILS[course].label}</strong><small>{checked ? "Guests will be asked for this choice" : "Removed from the guest form"}</small></span></label>; })}</div></fieldset>
           <div className="full-span"><StatusMessage message={message} /></div>
-          <Button className="primary-button full-span" type="submit" disabled={loading || !create.menuUrl.trim() || create.enabledCourses.length === 0}>{loading ? <LoaderCircle className="spin" /> : <Plus />}Create event and guest link</Button>
+          <Button className="primary-button full-span" type="submit" disabled={loading || !create.mealType || create.menus.length === 0 || create.enabledCourses.length === 0}>{loading ? <LoaderCircle className="spin" /> : <Plus />}Create event and guest link</Button>
         </form>
       </section>
     );
@@ -469,10 +517,10 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
       {organizerUser ? <div className="account-strip"><UserRound size={17} /><span>Signed in as <strong>{organizerUser.displayName}</strong></span><button type="button" onClick={signOut}>Sign out</button></div> : <div className="account-strip"><UserRound size={17} /><span>Sign in to keep all your events together.</span><button type="button" onClick={() => setMode("create")}>Sign in</button></div>}
       {ownedEvents.length > 0 && <div className="owned-events"><p className="eyebrow">Your events</p><div>{ownedEvents.slice(0, 6).map((item) => <button key={item.id} onClick={() => loadResponses(item.id)}><strong>{item.partyName}</strong><span>{item.venueName} · {formatDate(item.eventDate)}</span></button>)}</div></div>}
       <div className="lookup-divider"><span>or search for a party</span></div>
-      <div className="organizer-lookup">
-        <div className="field-stack"><Label htmlFor="org-party">Party name</Label><Input id="org-party" value={partyName} onChange={(e) => setPartyName(e.target.value)} /></div>
+      <div className="organizer-lookup" data-form-type="other">
+        <div className="field-stack"><Label htmlFor="org-party-reference">Party name</Label><Input id="org-party-reference" name="tableChoicePartyReference" value={partyName} onChange={(e) => setPartyName(e.target.value)} autoComplete="off" readOnly={!lookupUnlocked} onPointerDown={() => setLookupUnlocked(true)} onFocus={() => setLookupUnlocked(true)} data-form-type="other" data-1p-ignore="true" data-lpignore="true" /></div>
         <div className="field-stack"><Label htmlFor="org-date">Meal date</Label><Input id="org-date" type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} /></div>
-        <div className="field-stack"><Label htmlFor="org-code">Organiser code</Label><Input id="org-code" type="password" value={accessCode} onChange={(e) => setAccessCode(e.target.value)} /></div>
+        <div className="field-stack"><Label htmlFor="org-event-reference">Organiser code</Label><Input id="org-event-reference" name="tableChoicePrivateEventReference" type="text" className="code-input" value={accessCode} onChange={(e) => setAccessCode(e.target.value)} autoComplete="off" readOnly={!lookupUnlocked} onPointerDown={() => setLookupUnlocked(true)} onFocus={() => setLookupUnlocked(true)} data-form-type="other" data-1p-ignore="true" data-lpignore="true" /></div>
         <Button className="primary-button" onClick={() => loadResponses()} disabled={loading}>{loading ? <LoaderCircle className="spin" /> : <Users />}Load responses</Button>
       </div>
       <StatusMessage message={message} />
@@ -487,5 +535,5 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
 }
 
 export function TableChoiceApp({ organizerUser, defaultTab, today, startInCreate }: { organizerUser: OrganizerUser; defaultTab: "guest" | "organizer"; today: string; startInCreate: boolean }) {
-  return <main className="app-shell"><header className="topbar"><div className="brand-mark"><ChefHat size={21} /></div><span>TableChoice</span><p>Group meal pre-orders, sorted.</p></header><div className="page-grid"><aside className="story-panel"><div className="story-image" role="img" aria-label="An inviting historic pub dining room" /><div className="story-overlay" /><div className="story-copy"><p className="eyebrow light">One link. Every choice.</p><h1>No more chasing everyone’s dinner order.</h1><p>Guests choose for themselves. Organisers get one clean list ready to send to the venue.</p><div className="story-points"><span><Check /> Direct guest links and deadlines</span><span><Check /> Original menu stays visible while choosing</span><span><Check /> Venue-ready CSV and PDF exports</span></div></div></aside><div className="workspace"><Tabs defaultValue={defaultTab} className="app-tabs"><TabsList className="tab-list"><TabsTrigger value="guest">Choose my meal</TabsTrigger><TabsTrigger value="organizer">I’m the organiser</TabsTrigger></TabsList><TabsContent value="guest"><GuestFlow /></TabsContent><TabsContent value="organizer"><OrganizerFlow organizerUser={organizerUser} today={today} startInCreate={startInCreate} /></TabsContent></Tabs><footer><span>Version 6.0 · Built for group bookings</span><span>Restaurant search uses Google Places when connected, with <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> fallback · Confirm menu details with the venue</span></footer></div></div></main>;
+  return <main className="app-shell"><header className="topbar"><div className="brand-mark"><ChefHat size={21} /></div><span>TableChoice</span><p>Group meal pre-orders, sorted.</p></header><div className="page-grid"><aside className="story-panel"><div className="story-image" role="img" aria-label="An inviting historic pub dining room" /><div className="story-overlay" /><div className="story-copy"><p className="eyebrow light">One link. Every choice.</p><h1>No more chasing everyone’s dinner order.</h1><p>Guests choose for themselves. Organisers get one clean list ready to send to the venue.</p><div className="story-points"><span><Check /> Direct guest links and deadlines</span><span><Check /> Every restaurant menu stays visible while choosing</span><span><Check /> Venue-ready CSV and PDF exports</span></div></div></aside><div className="workspace"><Tabs defaultValue={defaultTab} className="app-tabs"><TabsList className="tab-list"><TabsTrigger value="guest">Choose my meal</TabsTrigger><TabsTrigger value="organizer">I’m the organiser</TabsTrigger></TabsList><TabsContent value="guest"><GuestFlow /></TabsContent><TabsContent value="organizer"><OrganizerFlow organizerUser={organizerUser} today={today} startInCreate={startInCreate} /></TabsContent></Tabs><footer><span>Version 6.1 · Built for group bookings</span><span>Restaurant search uses Google Places when connected, with <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> fallback · Confirm menu details with the venue</span></footer></div></div></main>;
 }

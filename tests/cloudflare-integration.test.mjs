@@ -93,7 +93,13 @@ test("built Worker completes the account, event and guest-order journey on D1", 
         partyName: "Integration Party",
         eventDate,
         venueName: "Test Restaurant",
+        mealType: "dinner",
         menuUrl: "https://restaurant.example/menu.pdf",
+        menus: [
+          { label: "Dinner menu", kind: "dinner", url: "https://restaurant.example/dinner.pdf" },
+          { label: "Drinks menu", kind: "drinks", url: "https://restaurant.example/drinks.pdf" },
+          { label: "Dessert menu", kind: "dessert", url: "https://restaurant.example/desserts.pdf" },
+        ],
         responseDeadline: "2030-07-01",
         accessCode: "TABLE10",
         starters: [{ name: "Soup", description: "Roasted tomato and basil", price: "$12", dietary: ["Vegetarian"] }],
@@ -104,6 +110,8 @@ test("built Worker completes the account, event and guest-order journey on D1", 
     });
     const created = await json(eventResponse);
     assert.equal(created.event.partyName, "Integration Party");
+    assert.equal(created.event.mealType, "dinner");
+    assert.deepEqual(created.event.menus.map((menu) => menu.kind), ["dinner", "drinks", "dessert"]);
     assert.deepEqual(created.event.enabledCourses, ["starter", "main", "dessert", "hotDrink"]);
     assert.deepEqual(created.event.mains[0], { name: "Pie", description: "Mushroom, leek and mash", price: "$24", dietary: ["Vegetarian"] });
 
@@ -129,9 +137,11 @@ test("built Worker completes the account, event and guest-order journey on D1", 
     const focusedEvent = await json(await mf.dispatchFetch(`${origin}/api/events`, {
       method: "POST",
       headers: { "content-type": "application/json", origin, cookie },
-      body: JSON.stringify({ partyName: "Focused Party", eventDate: "2030-08-10", venueName: "Focused Restaurant", accessCode: "FOCUS10", menuUrl: `${origin}${uploadedMenu.documentUrl}`, enabledCourses: ["main", "dessert"] }),
+      body: JSON.stringify({ partyName: "Focused Party", eventDate: "2030-08-10", venueName: "Focused Restaurant", mealType: "lunch", accessCode: "FOCUS10", menuUrl: `${origin}${uploadedMenu.documentUrl}`, enabledCourses: ["main", "dessert"] }),
     }));
     assert.deepEqual(focusedEvent.event.enabledCourses, ["main", "dessert"]);
+    assert.equal(focusedEvent.event.mealType, "lunch");
+    assert.equal(focusedEvent.event.menus.length, 1);
 
     await json(await mf.dispatchFetch(`${origin}/api/orders`, {
       method: "POST",

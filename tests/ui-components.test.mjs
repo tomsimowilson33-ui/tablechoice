@@ -109,9 +109,12 @@ test("keeps manually entered item descriptions and prices together", async () =>
 });
 
 test("finds a restaurant's linked menu and reads structured website menu data", async () => {
-  const { discoverMenuUrls, extractMenuOptionsFromHtml } = await vite.ssrLoadModule("/app/api/menu-import/route.ts");
-  const homepage = '<main><a href="/documents/seasonal-menus.pdf">View our menu</a></main>';
-  assert.deepEqual(discoverMenuUrls(homepage, "https://restaurant.example/visit"), ["https://restaurant.example/documents/seasonal-menus.pdf"]);
+  const { discoverMenuCandidates, discoverMenuUrls, extractMenuOptionsFromHtml } = await vite.ssrLoadModule("/app/api/menu-import/route.ts");
+  const homepage = '<main><a href="/documents/dinner-menu.pdf">Dinner menu</a><a href="/documents/drinks-menu.pdf">Drinks menu</a><a href="/desserts">Dessert menu</a></main>';
+  assert.deepEqual(discoverMenuUrls(homepage, "https://restaurant.example/visit").sort(), ["https://restaurant.example/documents/dinner-menu.pdf", "https://restaurant.example/documents/drinks-menu.pdf", "https://restaurant.example/desserts"].sort());
+
+  const locationPage = '<a href="/home-1">FRESHWATER</a><a href="/about-1">COLLAROY</a>';
+  assert.deepEqual(discoverMenuCandidates(locationPage, "https://restaurant.example/", "Freshie Mex - Collaroy Pittwater Road").map((candidate) => candidate.url), ["https://restaurant.example/about-1"]);
 
   const menuPage = `<script type="application/ld+json">${JSON.stringify({
     "@type": "Menu",
