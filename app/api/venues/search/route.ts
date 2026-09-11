@@ -23,13 +23,13 @@ type NominatimPlace = {
   extratags?: Record<string, string>;
 };
 
-type GooglePlace = {
-  id?: string;
-  displayName?: { text?: string; languageCode?: string };
-  formattedAddress?: string;
-  location?: { latitude?: number; longitude?: number };
-  googleMapsUri?: string;
-  primaryType?: string;
+type GooglePlacePrediction = {
+  placeId?: string;
+  text?: { text?: string };
+  structuredFormat?: {
+    mainText?: { text?: string };
+    secondaryText?: { text?: string };
+  };
   types?: string[];
 };
 
@@ -83,21 +83,22 @@ function shapeOsmPlace(place: NominatimPlace): VenueResult {
   };
 }
 
-export function shapeGooglePlace(place: GooglePlace): VenueResult | null {
-  const id = place.id?.trim() ?? "";
-  const name = place.displayName?.text?.trim() ?? "";
+export function shapeGooglePrediction(place: GooglePlacePrediction): VenueResult | null {
+  const id = place.placeId?.trim() ?? "";
+  const fullText = place.text?.text?.trim() ?? "";
+  const name = place.structuredFormat?.mainText?.text?.trim() || fullText.split(",")[0]?.trim() || "";
   if (!id || !name) return null;
   return {
     placeId: `google:${id}`,
     provider: "google",
     name,
-    address: place.formattedAddress?.trim() ?? "",
+    address: place.structuredFormat?.secondaryText?.text?.trim() || fullText,
     website: null,
     menuUrl: null,
-    mapsUrl: validPublicUrl(place.googleMapsUri),
-    latitude: place.location?.latitude ?? null,
-    longitude: place.location?.longitude ?? null,
-    type: place.primaryType ?? "restaurant",
+    mapsUrl: null,
+    latitude: null,
+    longitude: null,
+    type: place.types?.find((type) => GOOGLE_FOOD_TYPES.has(type)) ?? "restaurant",
   };
 }
 
@@ -131,18 +132,18 @@ class GooglePlacesError extends Error {
 }
 
 async function searchGoogle(query: string, languageCode: string, apiKey: string) {
-  const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
+  const response = await fetch("https://places.googleapis.com/v1/places:autocomplete", {
     method: "POST",
     headers: {
       "content-type": "application/json",
       "x-goog-api-key": apiKey,
-      "x-goog-fieldmask": "places.id,places.displayName,places.formattedAddress,places.location,places.googleMapsUri,places.primaryType,places.types",
+      "x-goog-fieldmask": "suggestions.placePrediction.placeId,suggestions.placePrediction.text,suggestions.placePrediction.structuredFormat,suggestions.placePrediction.types",
     },
     body: JSON.stringify({
-      textQuery: query,
+      input: query,
       languageCode,
       regionCode: "AU",
-      pageSize: 20,
+      includedRegionCodes: ["au"],
     }),
   });
   if (!response.ok) {
@@ -154,13 +155,15 @@ async function searchGoogle(query: string, languageCode: string, apiKey: string)
       ?? "UNKNOWN";
     throw new GooglePlacesError(response.status, reason);
   }
-  const body = (await response.json()) as { places?: GooglePlace[] };
-  return (body.places ?? [])
-    .filter((place) => GOOGLE_FOOD_TYPES.has(place.primaryType ?? "") || place.types?.some((type) => GOOGLE_FOOD_TYPES.has(type)))
-    .map(shapeGooglePlace)
+  const body = (await response.json()) as { suggestions?: Array<{ placePrediction?: GooglePlacePrediction }> };
+  return (body.suggestions ?? [])
+    .map((suggestion) => suggestion.placePrediction)
+    .filter((place): place is GooglePlacePrediction => Boolean(place))
+    .filter((place) => place.types?.some((type) => GOOGLE_FOOD_TYPES.has(type)))
+    .map(shapeGooglePrediction)
     .filter((place): place is VenueResult => Boolean(place))
     .filter((place, index, all) => all.findIndex((candidate) => candidate.placeId === place.placeId) === index)
-    .slice(0, 20);
+    .slice(0, 8);
 }
 
 async function searchOpenStreetMap(query: string, request: Request, origin: string) {
