@@ -55,8 +55,8 @@ test("Google Places stays server-side and uses a lower-cost two-step lookup", as
   const workerSource = await readFile(new URL("../worker/index.ts", import.meta.url), "utf8");
 
   assert.match(searchSource, /GOOGLE_MAPS_API_KEY/);
-  assert.match(searchSource, /places:searchText/);
-  assert.match(searchSource, /places\.displayName/);
+  assert.match(searchSource, /places:autocomplete/);
+  assert.match(searchSource, /suggestions\.placePrediction/);
   assert.doesNotMatch(searchSource, /places\.websiteUri/);
   assert.match(detailsSource, /websiteUri/);
   assert.match(detailsSource, /id,websiteUri,googleMapsUri/);
