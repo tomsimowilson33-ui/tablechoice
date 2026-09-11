@@ -26,7 +26,13 @@ const SKIP_LINE = /^(?:menu|food menu|our menu|download menu|home|book(?: a tabl
 const DISCLAIMER_LINE = /(?:please (?:ask|inform)|allerg(?:y|ies|en)|may contain|cross.?contamination|discretionary service|subject to availability|menu may change)/i;
 
 function cleanText(value: string, max = 240) {
-  return value.replace(/[•·●▪◦]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  return value
+    .normalize("NFKC")
+    .replace(/[\uFFFD\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+    .replace(/[•·●▪◦]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
 }
 
 function cleanHeading(value: string) {

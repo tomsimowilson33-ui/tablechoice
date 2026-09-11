@@ -93,6 +93,7 @@ test("built Worker completes the account, event and guest-order journey on D1", 
         partyName: "Integration Party",
         eventDate,
         venueName: "Test Restaurant",
+        menuUrl: "https://restaurant.example/menu.pdf",
         responseDeadline: "2030-07-01",
         accessCode: "TABLE10",
         starters: [{ name: "Soup", description: "Roasted tomato and basil", price: "$12", dietary: ["Vegetarian"] }],
@@ -103,6 +104,7 @@ test("built Worker completes the account, event and guest-order journey on D1", 
     });
     const created = await json(eventResponse);
     assert.equal(created.event.partyName, "Integration Party");
+    assert.deepEqual(created.event.enabledCourses, ["starter", "main", "dessert", "hotDrink"]);
     assert.deepEqual(created.event.mains[0], { name: "Pie", description: "Mushroom, leek and mash", price: "$24", dietary: ["Vegetarian"] });
 
     const found = await json(await mf.dispatchFetch(`${origin}/api/events?party=Integration%20Party&date=${eventDate}`));
@@ -118,6 +120,28 @@ test("built Worker completes the account, event and guest-order journey on D1", 
     assert.equal(orders.orders.length, 1);
     assert.equal(orders.orders[0].guestName, "Alex Guest");
     assert.equal(orders.orders[0].main, "Pie — $24");
+
+    const uploadedMenu = await json(await mf.dispatchFetch(`${origin}/api/menu-document?fileName=test-menu.pdf`, { method: "POST", headers: { origin, cookie, "content-type": "application/pdf" }, body: new TextEncoder().encode("test menu bytes") }));
+    const downloadedMenu = await mf.dispatchFetch(`${origin}${uploadedMenu.documentUrl}`);
+    assert.equal(downloadedMenu.headers.get("content-type"), "application/pdf");
+    assert.equal(await downloadedMenu.text(), "test menu bytes");
+
+    const focusedEvent = await json(await mf.dispatchFetch(`${origin}/api/events`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin, cookie },
+      body: JSON.stringify({ partyName: "Focused Party", eventDate: "2030-08-10", venueName: "Focused Restaurant", accessCode: "FOCUS10", menuUrl: `${origin}${uploadedMenu.documentUrl}`, enabledCourses: ["main", "dessert"] }),
+    }));
+    assert.deepEqual(focusedEvent.event.enabledCourses, ["main", "dessert"]);
+
+    await json(await mf.dispatchFetch(`${origin}/api/orders`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({ eventId: focusedEvent.event.id, guestName: "Taylor Guest", main: "Grilled fish with chips", dessert: "None", dietaryNotes: "None" }),
+    }));
+    const focusedOrders = await json(await mf.dispatchFetch(`${origin}/api/orders?eventId=${focusedEvent.event.id}&code=FOCUS10`));
+    assert.equal(focusedOrders.orders[0].starter, "Not required");
+    assert.equal(focusedOrders.orders[0].main, "Grilled fish with chips");
+    assert.equal(focusedOrders.orders[0].dessert, "None");
   } finally {
     await mf.dispose();
   }

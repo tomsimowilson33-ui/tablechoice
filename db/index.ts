@@ -58,6 +58,21 @@ CREATE TABLE IF NOT EXISTS provider_daily_usage (
   usage_date TEXT NOT NULL,
   request_count INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS menu_documents (
+  id TEXT PRIMARY KEY,
+  owner_user_id TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  byte_size INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_menu_documents_owner_user_id ON menu_documents (owner_user_id);
+CREATE TABLE IF NOT EXISTS menu_document_chunks (
+  document_id TEXT NOT NULL,
+  chunk_index INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  PRIMARY KEY (document_id, chunk_index)
+);
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL,

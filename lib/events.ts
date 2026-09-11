@@ -15,6 +15,16 @@ export type MenuEvent = {
   mains: MenuItem[];
   desserts: MenuItem[];
   hotDrinks: MenuItem[];
+  enabledCourses: MenuCourseKey[];
+};
+
+export type MenuCourseKey = "starter" | "main" | "dessert" | "hotDrink";
+
+export const MENU_COURSE_FIELDS: Record<MenuCourseKey, keyof Pick<MenuEvent, "starters" | "mains" | "desserts" | "hotDrinks">> = {
+  starter: "starters",
+  main: "mains",
+  dessert: "desserts",
+  hotDrink: "hotDrinks",
 };
 
 export function normalizeKey(value: string) {
@@ -22,7 +32,17 @@ export function normalizeKey(value: string) {
 }
 
 export function publicEvent(row: { id: string; partyName: string; eventDate: string; venueName: string; venueAddress?: string | null; osmPlaceId?: string | null; menuUrl: string | null; responseDeadline?: string | null; brandColor?: string | null; logoUrl?: string | null; starters: string; mains: string; desserts: string; hotDrinks: string }): MenuEvent {
-  return { id: row.id, partyName: row.partyName, eventDate: row.eventDate, venueName: row.venueName, venueAddress: row.venueAddress ?? null, osmPlaceId: row.osmPlaceId ?? null, menuUrl: row.menuUrl, responseDeadline: row.responseDeadline ?? null, brandColor: row.brandColor ?? "#173f32", logoUrl: row.logoUrl ?? null, starters: parseStoredMenuItems(row.starters), mains: parseStoredMenuItems(row.mains), desserts: parseStoredMenuItems(row.desserts), hotDrinks: parseStoredMenuItems(row.hotDrinks) };
+  const starters = parseStoredMenuItems(row.starters);
+  const mains = parseStoredMenuItems(row.mains);
+  const desserts = parseStoredMenuItems(row.desserts);
+  const hotDrinks = parseStoredMenuItems(row.hotDrinks);
+  const enabledCourses = ([
+    ["starter", starters],
+    ["main", mains],
+    ["dessert", desserts],
+    ["hotDrink", hotDrinks],
+  ] as const).filter(([, options]) => options.length > 0).map(([key]) => key);
+  return { id: row.id, partyName: row.partyName, eventDate: row.eventDate, venueName: row.venueName, venueAddress: row.venueAddress ?? null, osmPlaceId: row.osmPlaceId ?? null, menuUrl: row.menuUrl, responseDeadline: row.responseDeadline ?? null, brandColor: row.brandColor ?? "#173f32", logoUrl: row.logoUrl ?? null, starters, mains, desserts, hotDrinks, enabledCourses };
 }
 
 export function generateSalt() {

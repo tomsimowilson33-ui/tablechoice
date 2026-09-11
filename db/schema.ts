@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const events = sqliteTable(
   "events",
@@ -46,6 +46,29 @@ export const providerDailyUsage = sqliteTable("provider_daily_usage", {
   usageDate: text("usage_date").notNull(),
   requestCount: integer("request_count").notNull().default(0),
 });
+
+export const menuDocuments = sqliteTable(
+  "menu_documents",
+  {
+    id: text("id").primaryKey(),
+    ownerUserId: text("owner_user_id").notNull(),
+    fileName: text("file_name").notNull(),
+    contentType: text("content_type").notNull(),
+    byteSize: integer("byte_size").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [index("idx_menu_documents_owner_user_id").on(table.ownerUserId)],
+);
+
+export const menuDocumentChunks = sqliteTable(
+  "menu_document_chunks",
+  {
+    documentId: text("document_id").notNull(),
+    chunkIndex: integer("chunk_index").notNull(),
+    data: text("data").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.documentId, table.chunkIndex] })],
+);
 
 export const users = sqliteTable(
   "users",

@@ -150,6 +150,7 @@ export async function POST(request: Request) {
 
     const queue = [publicMenuUrl(rawUrl)];
     const visited = new Set<string>();
+    let bestMenuPage: string | null = null;
     for (let attempt = 0; queue.length && attempt < 7; attempt += 1) {
       const requestedUrl = queue.shift()!;
       if (visited.has(requestedUrl.toString())) continue;
@@ -170,12 +171,15 @@ export async function POST(request: Request) {
         return Response.json({ options, sourceUrl: fetched.finalUrl.toString() });
       }
 
-      for (const candidate of menuLinks(html, fetched.finalUrl)) {
+      const candidates = menuLinks(html, fetched.finalUrl);
+      if (!bestMenuPage && candidates[0]) bestMenuPage = candidates[0].url.toString();
+      for (const candidate of candidates) {
         if (!visited.has(candidate.url.toString()) && !queue.some((queued) => queued.toString() === candidate.url.toString())) queue.push(candidate.url);
       }
     }
 
-    return Response.json({ error: "TableChoice found the restaurant website but could not identify a complete menu. Try the restaurant’s direct Menu link, or upload its PDF or image." }, { status: 422 });
+    if (bestMenuPage) return Response.json({ sourceUrl: bestMenuPage, options: emptyMenuOptions(), previewOnly: true });
+    return Response.json({ error: "TableChoice could not find a menu page on that website. Paste the direct Menu link, or upload the restaurant’s PDF or image." }, { status: 422 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     return Response.json({ error: message || "That menu could not be read. Check the link or upload the menu file." }, { status: 422 });

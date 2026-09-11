@@ -1,8 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import { ensureDatabase, getDb } from "../../../db";
 import { events, orders } from "../../../db/schema";
-import { hashAccessCode, normalizeKey, publicEvent, type MenuEvent } from "../../../lib/events";
-import { menuItemValue } from "../../../lib/menu";
+import { hashAccessCode, normalizeKey, publicEvent, type MenuCourseKey, type MenuEvent } from "../../../lib/events";
 import { getAccountUser, sameOriginRequest } from "../../account-auth";
 
 async function findEvent(party: string, date: string, eventId = "") {
@@ -18,8 +17,11 @@ function responsesClosed(menu: MenuEvent) {
   return Boolean(menu.responseDeadline && Date.now() > Date.parse(`${menu.responseDeadline}T23:59:59Z`));
 }
 
-function isAllowed(menu: MenuEvent, category: keyof Pick<MenuEvent, "starters" | "mains" | "desserts" | "hotDrinks">, value: unknown) {
-  return typeof value === "string" && menu[category].some((item) => menuItemValue(item) === value);
+function cleanChoice(menu: MenuEvent, course: MenuCourseKey, value: unknown) {
+  if (!menu.enabledCourses.includes(course)) return "Not required";
+  if (typeof value !== "string") return null;
+  const cleaned = value.replace(/\s+/g, " ").trim().slice(0, 180);
+  return cleaned || null;
 }
 
 export async function GET(request: Request) {
@@ -61,9 +63,13 @@ export async function POST(request: Request) {
     }
     if (!menu) return Response.json({ error: "This event is no longer available." }, { status: 404 });
     if (responsesClosed(menu)) return Response.json({ error: "The response deadline has passed. Contact the organiser if you need to change your choice." }, { status: 409 });
-    if (!isAllowed(menu, "starters", payload.starter) || !isAllowed(menu, "mains", payload.main) || !isAllowed(menu, "desserts", payload.dessert) || !isAllowed(menu, "hotDrinks", payload.hotDrink)) return Response.json({ error: "Choose one valid option from each menu section." }, { status: 400 });
+    const starter = cleanChoice(menu, "starter", payload.starter);
+    const main = cleanChoice(menu, "main", payload.main);
+    const dessert = cleanChoice(menu, "dessert", payload.dessert);
+    const hotDrink = cleanChoice(menu, "hotDrink", payload.hotDrink);
+    if (!starter || !main || !dessert || !hotDrink) return Response.json({ error: "Enter a choice or select None for every required section." }, { status: 400 });
 
-    const values = { id: crypto.randomUUID(), eventId: menu.id, guestName, guestKey: normalizeKey(guestName), guestEmail, starter: payload.starter!, main: payload.main!, dessert: payload.dessert!, hotDrink: payload.hotDrink!, dietaryNotes: payload.dietaryNotes?.trim().slice(0, 500) ?? "", updatedAt: Date.now() };
+    const values = { id: crypto.randomUUID(), eventId: menu.id, guestName, guestKey: normalizeKey(guestName), guestEmail, starter, main, dessert, hotDrink, dietaryNotes: payload.dietaryNotes?.trim().slice(0, 500) ?? "", updatedAt: Date.now() };
     await ensureDatabase();
     const db = getDb();
     await db.insert(orders).values(values).onConflictDoUpdate({ target: [orders.eventId, orders.guestKey], set: { guestName: values.guestName, guestEmail: values.guestEmail, starter: values.starter, main: values.main, dessert: values.dessert, hotDrink: values.hotDrink, dietaryNotes: values.dietaryNotes, updatedAt: values.updatedAt } });

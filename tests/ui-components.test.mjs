@@ -94,6 +94,13 @@ test("separates menu text into complete structured items", async () => {
   assert.deepEqual(menu.desserts, [{ name: "Lemon tart", price: "£8.00" }]);
 });
 
+test("removes broken replacement characters from imported menu text", async () => {
+  const { parseMenuEditor } = await vite.ssrLoadModule("/lib/menu.ts");
+  const [item] = parseMenuEditor("Roasted red pepper and walnut dip� | garlic olive� | $7.50");
+  assert.equal(item.name.includes("�"), false);
+  assert.equal(item.description.includes("�"), false);
+});
+
 test("keeps manually entered item descriptions and prices together", async () => {
   const { parseMenuEditor, menuItemValue } = await vite.ssrLoadModule("/lib/menu.ts");
   const [item] = parseMenuEditor("Grilled salmon | Lemon butter, greens and potatoes | $34");

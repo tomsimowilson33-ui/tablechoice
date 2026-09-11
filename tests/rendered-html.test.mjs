@@ -5,7 +5,7 @@ import test from "node:test";
 test("includes the complete TableChoice guest and organiser flows", async () => {
   const source = await readFile(new URL("../app/table-choice-app.tsx", import.meta.url), "utf8");
   assert.match(source, /Find your party/);
-  assert.match(source, /Save my choices/);
+  assert.match(source, /Save all choices/);
   assert.match(source, /Create an event/);
   assert.match(source, /Find a restaurant/);
   assert.match(source, /Google Places/);
@@ -16,7 +16,7 @@ test("includes the complete TableChoice guest and organiser flows", async () => 
   assert.match(source, /Email reminder/);
   assert.match(source, /Venue CSV/);
   assert.match(source, /Restaurant colour/);
-  assert.match(source, /Version 5/);
+  assert.match(source, /Version 6/);
   assert.doesNotMatch(source, /Demo ready|WILSON26|Wilson Party|Bartons Mill/);
 });
 
@@ -41,8 +41,9 @@ test("Cloudflare version has portable account security and no Sites-only sign-in
   assert.match(authSource, /HMAC/);
   assert.match(authSource, /httpOnly: true/);
   assert.match(authRoute, /recordAuthAttempt/);
-  assert.match(appSource, /menu-card/);
-  assert.match(appSource, /Version 5\.3/);
+  assert.match(appSource, /guest-order-workspace/);
+  assert.match(appSource, /None for this section/);
+  assert.match(appSource, /Version 6\.0/);
   assert.match(workerConfig, /"name": "tablechoice"/);
   assert.doesNotMatch(`${appSource}\n${authSource}\n${authRoute}`, /signin-with-chatgpt|oai-authenticated-user/);
 });
@@ -76,4 +77,5 @@ test("write routes require a same-origin browser request", async () => {
   assert.match(orderSource, /sameOriginRequest\(request\)/);
   assert.match(authRoute, /sameOriginRequest\(request\)/);
   assert.match(await readFile(new URL("../app/api/menu-import/route.ts", import.meta.url), "utf8"), /request\.headers\.get\("origin"\)/);
+  assert.match(await readFile(new URL("../app/api/menu-document/route.ts", import.meta.url), "utf8"), /sameOriginRequest\(request\)/);
 });
