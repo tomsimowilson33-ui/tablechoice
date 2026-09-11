@@ -125,7 +125,7 @@ async function claimProviderRequest(providerId: string, minimumGapMs: number, no
 }
 
 class GooglePlacesError extends Error {
-  constructor(public readonly status: number) {
+  constructor(public readonly status: number, public readonly reason: string) {
     super(`Google Places returned ${status}`);
   }
 }
@@ -145,7 +145,15 @@ async function searchGoogle(query: string, languageCode: string, apiKey: string)
       pageSize: 20,
     }),
   });
-  if (!response.ok) throw new GooglePlacesError(response.status);
+  if (!response.ok) {
+    const errorBody = await response.json().catch(() => null) as {
+      error?: { status?: string; details?: Array<{ reason?: string }> };
+    } | null;
+    const reason = errorBody?.error?.details?.find((detail) => detail.reason)?.reason
+      ?? errorBody?.error?.status
+      ?? "UNKNOWN";
+    throw new GooglePlacesError(response.status, reason);
+  }
   const body = (await response.json()) as { places?: GooglePlace[] };
   return (body.places ?? [])
     .filter((place) => GOOGLE_FOOD_TYPES.has(place.primaryType ?? "") || place.types?.some((type) => GOOGLE_FOOD_TYPES.has(type)))
@@ -193,6 +201,8 @@ export async function GET(request: Request) {
   try {
     await ensureDatabase();
     const apiKey = googleApiKey();
+    let googleStatus = 0;
+    let googleReason = "";
     if (apiKey) {
       const cacheKey = `google:${baseKey}`;
       const cached = await cachedVenues(cacheKey, now);
@@ -209,10 +219,11 @@ export async function GET(request: Request) {
         } catch (error) {
           // Keep restaurant search working if Google is temporarily unavailable or the key is not ready yet.
           // Only expose the status category so setup problems can be diagnosed without exposing credentials.
-          const googleStatus = error instanceof GooglePlacesError ? error.status : 0;
+          googleStatus = error instanceof GooglePlacesError ? error.status : 0;
+          googleReason = error instanceof GooglePlacesError ? error.reason : "UNKNOWN";
           const fallbackKey = `openstreetmap:${baseKey}`;
           const fallbackCached = await cachedVenues(fallbackKey, now);
-          if (fallbackCached) return Response.json({ venues: fallbackCached, provider: "openstreetmap", cached: true, fallback: true, googleStatus });
+          if (fallbackCached) return Response.json({ venues: fallbackCached, provider: "openstreetmap", cached: true, fallback: true, googleStatus, googleReason });
         }
       }
     }
@@ -225,7 +236,7 @@ export async function GET(request: Request) {
     }
     const venues = await searchOpenStreetMap(query, request, url.origin);
     await storeVenues(cacheKey, venues, now);
-    return Response.json({ venues, provider: "openstreetmap", cached: false, fallback: Boolean(apiKey) });
+    return Response.json({ venues, provider: "openstreetmap", cached: false, fallback: Boolean(apiKey), ...(googleStatus ? { googleStatus, googleReason } : {}) });
   } catch {
     return Response.json({ error: "Restaurant search is temporarily unavailable. You can still enter the venue manually." }, { status: 503 });
   }
