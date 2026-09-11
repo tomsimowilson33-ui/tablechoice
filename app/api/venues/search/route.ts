@@ -207,7 +207,7 @@ export async function GET(request: Request) {
     let googleStatus = 0;
     let googleReason = "";
     if (apiKey) {
-      const cacheKey = `google:${baseKey}`;
+      const cacheKey = `google-autocomplete:${baseKey}`;
       const cached = await cachedVenues(cacheKey, now);
       if (cached) return Response.json({ venues: cached, provider: "google", cached: true });
       if (!(await claimProviderRequest(GOOGLE_PROVIDER_ID, 250, now))) {
