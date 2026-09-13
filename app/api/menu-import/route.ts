@@ -111,8 +111,8 @@ function mergeOptions(...menus: MenuOptions[]) {
 
 function inferredMenuKind(label: string, url: URL): MenuKind {
   const text = `${label} ${url.pathname} ${url.search}`.toLowerCase();
-  if (/\b(?:drink|beverage|wine|cocktail|bar)\b/.test(text)) return "drinks";
-  if (/\b(?:dessert|sweet)\b/.test(text)) return "dessert";
+  if (/\b(?:drinks?|beverages?|wines?|cocktails?|bar)\b/.test(text)) return "drinks";
+  if (/\b(?:desserts?|sweets?)\b/.test(text)) return "dessert";
   if (/\bbreakfast\b/.test(text)) return "breakfast";
   if (/\bbrunch\b/.test(text)) return "brunch";
   if (/\blunch\b/.test(text)) return "lunch";

@@ -100,6 +100,8 @@ test("built Worker completes the account, event and guest-order journey on D1", 
           { label: "Drinks menu", kind: "drinks", url: "https://restaurant.example/drinks.pdf" },
           { label: "Dessert menu", kind: "dessert", url: "https://restaurant.example/desserts.pdf" },
         ],
+        invitedGuests: ["Alex Guest", "Jamie Guest"],
+        restaurantEmail: "bookings@restaurant.example",
         responseDeadline: "2030-07-01",
         accessCode: "TABLE10",
         starters: [{ name: "Soup", description: "Roasted tomato and basil", price: "$12", dietary: ["Vegetarian"] }],
@@ -112,6 +114,8 @@ test("built Worker completes the account, event and guest-order journey on D1", 
     assert.equal(created.event.partyName, "Integration Party");
     assert.equal(created.event.mealType, "dinner");
     assert.deepEqual(created.event.menus.map((menu) => menu.kind), ["dinner", "drinks", "dessert"]);
+    assert.deepEqual(created.event.invitedGuests, ["Alex Guest", "Jamie Guest"]);
+    assert.equal(created.event.restaurantEmail, "bookings@restaurant.example");
     assert.deepEqual(created.event.enabledCourses, ["starter", "main", "dessert", "hotDrink"]);
     assert.deepEqual(created.event.mains[0], { name: "Pie", description: "Mushroom, leek and mash", price: "$24", dietary: ["Vegetarian"] });
 
@@ -121,13 +125,22 @@ test("built Worker completes the account, event and guest-order journey on D1", 
     await json(await mf.dispatchFetch(`${origin}/api/orders`, {
       method: "POST",
       headers: { "content-type": "application/json", origin },
-      body: JSON.stringify({ eventId: created.event.id, guestName: "Alex Guest", guestEmail: "alex@example.test", starter: "Soup — $12", main: "Pie — $24", dessert: "Cheesecake — $11", hotDrink: "Tea — $4", dietaryNotes: "Vegetarian" }),
+      body: JSON.stringify({ eventId: created.event.id, guestName: "Alex Guest", guestEmail: "alex@example.test", starter: "- Soup — $12", main: "- Pie — $24\n- Pasta — $22", dessert: "Cheesecake — $11", hotDrink: "Tea — $4", dietaryNotes: "Vegetarian" }),
     }));
 
     const orders = await json(await mf.dispatchFetch(`${origin}/api/orders?eventId=${created.event.id}&code=TABLE10`));
     assert.equal(orders.orders.length, 1);
     assert.equal(orders.orders[0].guestName, "Alex Guest");
-    assert.equal(orders.orders[0].main, "Pie — $24");
+    assert.equal(orders.orders[0].main, "- Pie — $24\n- Pasta — $22");
+
+    const updated = await json(await mf.dispatchFetch(`${origin}/api/events`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", origin, cookie },
+      body: JSON.stringify({ id: created.event.id, partyName: "Integration Party Updated", eventDate, venueName: "Test Restaurant", mealType: "dinner", menus: created.event.menus, responseDeadline: "2030-07-02", enabledCourses: created.event.enabledCourses, invitedGuests: ["Alex Guest", "Jamie Guest", "Sam Guest"], restaurantEmail: "events@restaurant.example" }),
+    }));
+    assert.equal(updated.event.partyName, "Integration Party Updated");
+    assert.equal(updated.event.invitedGuests.length, 3);
+    assert.equal(updated.event.restaurantEmail, "events@restaurant.example");
 
     const uploadedMenu = await json(await mf.dispatchFetch(`${origin}/api/menu-document?fileName=test-menu.pdf`, { method: "POST", headers: { origin, cookie, "content-type": "application/pdf" }, body: new TextEncoder().encode("test menu bytes") }));
     const downloadedMenu = await mf.dispatchFetch(`${origin}${uploadedMenu.documentUrl}`);
@@ -150,8 +163,13 @@ test("built Worker completes the account, event and guest-order journey on D1", 
     }));
     const focusedOrders = await json(await mf.dispatchFetch(`${origin}/api/orders?eventId=${focusedEvent.event.id}&code=FOCUS10`));
     assert.equal(focusedOrders.orders[0].starter, "Not required");
-    assert.equal(focusedOrders.orders[0].main, "Grilled fish with chips");
+    assert.equal(focusedOrders.orders[0].main, "- Grilled fish with chips");
     assert.equal(focusedOrders.orders[0].dessert, "None");
+
+    const deleted = await json(await mf.dispatchFetch(`${origin}/api/events`, { method: "DELETE", headers: { "content-type": "application/json", origin, cookie }, body: JSON.stringify({ id: focusedEvent.event.id }) }));
+    assert.equal(deleted.deleted, true);
+    const deletedLookup = await mf.dispatchFetch(`${origin}/api/events?id=${focusedEvent.event.id}`);
+    assert.equal(deletedLookup.status, 404);
   } finally {
     await mf.dispose();
   }

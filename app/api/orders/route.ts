@@ -3,6 +3,7 @@ import { ensureDatabase, getDb } from "../../../db";
 import { events, orders } from "../../../db/schema";
 import { hashAccessCode, normalizeKey, publicEvent, type MenuCourseKey, type MenuEvent } from "../../../lib/events";
 import { getAccountUser, sameOriginRequest } from "../../account-auth";
+import { normalizeChoiceList } from "../../../lib/choices";
 
 async function findEvent(party: string, date: string, eventId = "") {
   await ensureDatabase();
@@ -20,8 +21,7 @@ function responsesClosed(menu: MenuEvent) {
 function cleanChoice(menu: MenuEvent, course: MenuCourseKey, value: unknown) {
   if (!menu.enabledCourses.includes(course)) return "Not required";
   if (typeof value !== "string") return null;
-  const cleaned = value.replace(/\s+/g, " ").trim().slice(0, 180);
-  return cleaned || null;
+  return normalizeChoiceList(value, 12, 160);
 }
 
 export async function GET(request: Request) {

@@ -1,11 +1,11 @@
 import { and, desc, eq } from "drizzle-orm";
 import { ensureDatabase, getDb } from "../../../db";
-import { events } from "../../../db/schema";
+import { events, orders } from "../../../db/schema";
 import { generateSalt, hashAccessCode, MEAL_TYPES, MENU_KINDS, normalizeKey, publicEvent, type EventMenu, type MealType, type MenuCourseKey, type MenuKind } from "../../../lib/events";
 import { normalizeMenuItem, type MenuItem } from "../../../lib/menu";
 import { getAccountUser, sameOriginRequest } from "../../account-auth";
 
-type CreateEventPayload = { partyName?: string; eventDate?: string; venueName?: string; venueAddress?: string; osmPlaceId?: string; menuUrl?: string; menus?: unknown; mealType?: unknown; responseDeadline?: string; brandColor?: string; logoUrl?: string; accessCode?: string; enabledCourses?: unknown; starters?: unknown[]; mains?: unknown[]; desserts?: unknown[]; hotDrinks?: unknown[] };
+type CreateEventPayload = { id?: string; partyName?: string; eventDate?: string; venueName?: string; venueAddress?: string; osmPlaceId?: string; menuUrl?: string; menus?: unknown; mealType?: unknown; invitedGuests?: unknown; restaurantEmail?: string; responseDeadline?: string; brandColor?: string; logoUrl?: string; accessCode?: string; enabledCourses?: unknown; starters?: unknown[]; mains?: unknown[]; desserts?: unknown[]; hotDrinks?: unknown[] };
 
 function cleanOptions(values: unknown, noChoice?: string) {
   const cleaned = Array.isArray(values) ? values.map(normalizeMenuItem).filter((item): item is MenuItem => Boolean(item)).slice(0, 80) : [];
@@ -45,6 +45,21 @@ function cleanMenus(value: unknown, fallbackUrl: string | undefined): EventMenu[
     } catch { /* Validation below reports the missing menu. */ }
   }
   return [...new Map(menus.map((menu) => [menu.url, menu])).values()].slice(0, 12);
+}
+
+function cleanInvitedGuests(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  const guests = value
+    .filter((guest): guest is string => typeof guest === "string")
+    .map((guest) => guest.replace(/\s+/g, " ").trim().slice(0, 80))
+    .filter(Boolean);
+  return [...new Map(guests.map((guest) => [normalizeKey(guest), guest])).values()].slice(0, 100);
+}
+
+function cleanRestaurantEmail(value: string | undefined) {
+  const email = value?.trim().toLowerCase().slice(0, 160) || null;
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Enter a valid restaurant email address or leave it blank.");
+  return email;
 }
 
 export async function GET(request: Request) {
@@ -123,7 +138,7 @@ export async function POST(request: Request) {
     }
 
     const salt = generateSalt();
-    const row = { id: crypto.randomUUID(), partyName, partyKey: normalizeKey(partyName), eventDate, venueName, venueAddress: payload.venueAddress?.trim().slice(0, 300) || null, osmPlaceId: payload.osmPlaceId?.trim().slice(0, 80) || null, menuUrl, menuLinks: JSON.stringify(menuLinks), mealType, responseDeadline, organizerUserId: user.id, organizerEmail: user.email, brandColor, logoUrl, starters: storedCourse(courses, "starter", payload.starters, "Enabled"), mains: storedCourse(courses, "main", payload.mains, "Enabled"), desserts: storedCourse(courses, "dessert", payload.desserts, "Enabled"), hotDrinks: storedCourse(courses, "hotDrink", payload.hotDrinks, "Enabled"), accessSalt: salt, accessHash: await hashAccessCode(accessCode, salt), createdAt: Date.now() };
+    const row = { id: crypto.randomUUID(), partyName, partyKey: normalizeKey(partyName), eventDate, venueName, venueAddress: payload.venueAddress?.trim().slice(0, 300) || null, osmPlaceId: payload.osmPlaceId?.trim().slice(0, 80) || null, menuUrl, menuLinks: JSON.stringify(menuLinks), mealType, invitedGuests: JSON.stringify(cleanInvitedGuests(payload.invitedGuests)), restaurantEmail: cleanRestaurantEmail(payload.restaurantEmail), responseDeadline, organizerUserId: user.id, organizerEmail: user.email, brandColor, logoUrl, starters: storedCourse(courses, "starter", payload.starters, "Enabled"), mains: storedCourse(courses, "main", payload.mains, "Enabled"), desserts: storedCourse(courses, "dessert", payload.desserts, "Enabled"), hotDrinks: storedCourse(courses, "hotDrink", payload.hotDrinks, "Enabled"), accessSalt: salt, accessHash: await hashAccessCode(accessCode, salt), createdAt: Date.now() };
     await ensureDatabase();
     const db = getDb();
     await db.insert(events).values(row);
@@ -132,5 +147,95 @@ export async function POST(request: Request) {
     const message = error instanceof Error ? error.message : "";
     if (message.includes("UNIQUE") || message.includes("unique")) return Response.json({ error: "An event already exists for that party name and date." }, { status: 409 });
     return Response.json({ error: "The event could not be created. Please try again." }, { status: 500 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  if (!sameOriginRequest(request)) return Response.json({ error: "That request was blocked. Refresh the page and try again." }, { status: 403 });
+  try {
+    const user = await getAccountUser();
+    if (!user) return Response.json({ error: "Sign in to edit an event." }, { status: 401 });
+    const payload = (await request.json()) as CreateEventPayload;
+    const id = payload.id?.trim() ?? "";
+    await ensureDatabase();
+    const db = getDb();
+    const [existing] = await db.select().from(events).where(and(eq(events.id, id), eq(events.organizerUserId, user.id))).limit(1);
+    if (!existing) return Response.json({ error: "That event was not found in your account." }, { status: 404 });
+
+    const partyName = payload.partyName?.trim().slice(0, 80) ?? "";
+    const eventDate = payload.eventDate?.trim() ?? "";
+    const venueName = payload.venueName?.trim().slice(0, 100) ?? "";
+    const courses = enabledCourses(payload.enabledCourses);
+    const mealType = typeof payload.mealType === "string" && MEAL_TYPES.includes(payload.mealType as MealType) ? payload.mealType as MealType : null;
+    const menuLinks = cleanMenus(payload.menus, payload.menuUrl);
+    const today = new Date().toISOString().slice(0, 10);
+    if (!partyName || !venueName || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) return Response.json({ error: "Party, venue and a valid date are required." }, { status: 400 });
+    if (eventDate < today) return Response.json({ error: "Choose today or a future meal date." }, { status: 400 });
+    if (!courses.size) return Response.json({ error: "Keep at least one choice section for guests." }, { status: 400 });
+    if (!mealType) return Response.json({ error: "Choose what type of meal the reservation is for." }, { status: 400 });
+    if (!menuLinks.length) return Response.json({ error: "Attach at least one restaurant menu or add its menu link." }, { status: 400 });
+    const responseDeadline = payload.responseDeadline?.trim() || null;
+    if (responseDeadline && (!/^\d{4}-\d{2}-\d{2}$/.test(responseDeadline) || responseDeadline < today || responseDeadline > eventDate)) return Response.json({ error: "The response deadline must be between today and the meal date." }, { status: 400 });
+    const brandColor = /^#[0-9a-f]{6}$/i.test(payload.brandColor ?? "") ? payload.brandColor! : "#173f32";
+    let logoUrl: string | null = null;
+    if (payload.logoUrl?.trim()) {
+      const parsed = new URL(payload.logoUrl.trim());
+      if (!/^https?:$/.test(parsed.protocol)) return Response.json({ error: "The logo link must start with http:// or https://." }, { status: 400 });
+      logoUrl = parsed.toString().slice(0, 500);
+    }
+    const update: Record<string, unknown> = {
+      partyName,
+      partyKey: normalizeKey(partyName),
+      eventDate,
+      venueName,
+      venueAddress: payload.venueAddress?.trim().slice(0, 300) || null,
+      osmPlaceId: payload.osmPlaceId?.trim().slice(0, 80) || null,
+      menuUrl: menuLinks[0].url,
+      menuLinks: JSON.stringify(menuLinks),
+      mealType,
+      invitedGuests: JSON.stringify(cleanInvitedGuests(payload.invitedGuests)),
+      restaurantEmail: cleanRestaurantEmail(payload.restaurantEmail),
+      responseDeadline,
+      brandColor,
+      logoUrl,
+      starters: courses.has("starter") ? (existing.starters === "[]" ? JSON.stringify([{ name: "Enabled" }]) : existing.starters) : "[]",
+      mains: courses.has("main") ? (existing.mains === "[]" ? JSON.stringify([{ name: "Enabled" }]) : existing.mains) : "[]",
+      desserts: courses.has("dessert") ? (existing.desserts === "[]" ? JSON.stringify([{ name: "Enabled" }]) : existing.desserts) : "[]",
+      hotDrinks: courses.has("hotDrink") ? (existing.hotDrinks === "[]" ? JSON.stringify([{ name: "Enabled" }]) : existing.hotDrinks) : "[]",
+    };
+    const accessCode = payload.accessCode?.trim() ?? "";
+    if (accessCode) {
+      if (accessCode.length < 6) return Response.json({ error: "Use an organiser code with at least 6 characters." }, { status: 400 });
+      const salt = generateSalt();
+      update.accessSalt = salt;
+      update.accessHash = await hashAccessCode(accessCode, salt);
+    }
+    await db.update(events).set(update).where(and(eq(events.id, id), eq(events.organizerUserId, user.id)));
+    const [saved] = await db.select().from(events).where(eq(events.id, id)).limit(1);
+    return Response.json({ event: publicEvent(saved) });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message.includes("UNIQUE") || message.includes("unique")) return Response.json({ error: "An event already exists for that party name and date." }, { status: 409 });
+    if (message.startsWith("Enter a valid restaurant")) return Response.json({ error: message }, { status: 400 });
+    return Response.json({ error: "The event could not be updated. Please try again." }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  if (!sameOriginRequest(request)) return Response.json({ error: "That request was blocked. Refresh the page and try again." }, { status: 403 });
+  try {
+    const user = await getAccountUser();
+    if (!user) return Response.json({ error: "Sign in to delete an event." }, { status: 401 });
+    const payload = (await request.json()) as { id?: string };
+    const id = payload.id?.trim() ?? "";
+    await ensureDatabase();
+    const db = getDb();
+    const [existing] = await db.select({ id: events.id }).from(events).where(and(eq(events.id, id), eq(events.organizerUserId, user.id))).limit(1);
+    if (!existing) return Response.json({ error: "That event was not found in your account." }, { status: 404 });
+    await db.delete(orders).where(eq(orders.eventId, id));
+    await db.delete(events).where(and(eq(events.id, id), eq(events.organizerUserId, user.id)));
+    return Response.json({ deleted: true });
+  } catch {
+    return Response.json({ error: "The event could not be deleted. Please try again." }, { status: 500 });
   }
 }

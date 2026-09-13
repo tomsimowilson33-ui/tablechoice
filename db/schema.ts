@@ -13,6 +13,8 @@ export const events = sqliteTable(
     menuUrl: text("menu_url"),
     menuLinks: text("menu_links").notNull().default("[]"),
     mealType: text("meal_type").notNull().default("dinner"),
+    invitedGuests: text("invited_guests").notNull().default("[]"),
+    restaurantEmail: text("restaurant_email"),
     responseDeadline: text("response_deadline"),
     organizerUserId: text("organizer_user_id"),
     organizerEmail: text("organizer_email"),

@@ -10,6 +10,8 @@ export type MenuEvent = {
   menuUrl: string | null;
   menus: EventMenu[];
   mealType: MealType;
+  invitedGuests: string[];
+  restaurantEmail: string | null;
   responseDeadline: string | null;
   brandColor: string;
   logoUrl: string | null;
@@ -54,7 +56,18 @@ function parseEventMenus(value: string | null | undefined, fallbackUrl: string |
   return menus.slice(0, 12);
 }
 
-export function publicEvent(row: { id: string; partyName: string; eventDate: string; venueName: string; venueAddress?: string | null; osmPlaceId?: string | null; menuUrl: string | null; menuLinks?: string | null; mealType?: string | null; responseDeadline?: string | null; brandColor?: string | null; logoUrl?: string | null; starters: string; mains: string; desserts: string; hotDrinks: string }): MenuEvent {
+function parseInvitedGuests(value: string | null | undefined) {
+  let parsed: unknown = [];
+  try { parsed = value ? JSON.parse(value) : []; } catch { parsed = []; }
+  if (!Array.isArray(parsed)) return [];
+  const guests = parsed
+    .filter((guest): guest is string => typeof guest === "string")
+    .map((guest) => guest.replace(/\s+/g, " ").trim().slice(0, 80))
+    .filter(Boolean);
+  return [...new Map(guests.map((guest) => [normalizeKey(guest), guest])).values()].slice(0, 100);
+}
+
+export function publicEvent(row: { id: string; partyName: string; eventDate: string; venueName: string; venueAddress?: string | null; osmPlaceId?: string | null; menuUrl: string | null; menuLinks?: string | null; mealType?: string | null; invitedGuests?: string | null; restaurantEmail?: string | null; responseDeadline?: string | null; brandColor?: string | null; logoUrl?: string | null; starters: string; mains: string; desserts: string; hotDrinks: string }): MenuEvent {
   const starters = parseStoredMenuItems(row.starters);
   const mains = parseStoredMenuItems(row.mains);
   const desserts = parseStoredMenuItems(row.desserts);
@@ -67,7 +80,7 @@ export function publicEvent(row: { id: string; partyName: string; eventDate: str
   ] as const).filter(([, options]) => options.length > 0).map(([key]) => key);
   const mealType = MEAL_TYPES.includes(row.mealType as MealType) ? row.mealType as MealType : "dinner";
   const menus = parseEventMenus(row.menuLinks, row.menuUrl);
-  return { id: row.id, partyName: row.partyName, eventDate: row.eventDate, venueName: row.venueName, venueAddress: row.venueAddress ?? null, osmPlaceId: row.osmPlaceId ?? null, menuUrl: menus[0]?.url ?? row.menuUrl, menus, mealType, responseDeadline: row.responseDeadline ?? null, brandColor: row.brandColor ?? "#173f32", logoUrl: row.logoUrl ?? null, starters, mains, desserts, hotDrinks, enabledCourses };
+  return { id: row.id, partyName: row.partyName, eventDate: row.eventDate, venueName: row.venueName, venueAddress: row.venueAddress ?? null, osmPlaceId: row.osmPlaceId ?? null, menuUrl: menus[0]?.url ?? row.menuUrl, menus, mealType, invitedGuests: parseInvitedGuests(row.invitedGuests), restaurantEmail: row.restaurantEmail ?? null, responseDeadline: row.responseDeadline ?? null, brandColor: row.brandColor ?? "#173f32", logoUrl: row.logoUrl ?? null, starters, mains, desserts, hotDrinks, enabledCourses };
 }
 
 export function generateSalt() {

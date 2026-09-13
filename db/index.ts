@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS events (
   menu_url TEXT,
   menu_links TEXT NOT NULL DEFAULT '[]',
   meal_type TEXT NOT NULL DEFAULT 'dinner',
+  invited_guests TEXT NOT NULL DEFAULT '[]',
+  restaurant_email TEXT,
   response_deadline TEXT,
   organizer_user_id TEXT,
   organizer_email TEXT,
@@ -130,6 +132,8 @@ export async function ensureDatabase() {
       const existing = new Set((columns.results ?? []).map((column) => column.name));
       if (!existing.has("menu_links")) await db.exec("ALTER TABLE events ADD COLUMN menu_links TEXT NOT NULL DEFAULT '[]';");
       if (!existing.has("meal_type")) await db.exec("ALTER TABLE events ADD COLUMN meal_type TEXT NOT NULL DEFAULT 'dinner';");
+      if (!existing.has("invited_guests")) await db.exec("ALTER TABLE events ADD COLUMN invited_guests TEXT NOT NULL DEFAULT '[]';");
+      if (!existing.has("restaurant_email")) await db.exec("ALTER TABLE events ADD COLUMN restaurant_email TEXT;");
     }).then(() => undefined).catch((error) => {
       schemaReady = null;
       throw error;

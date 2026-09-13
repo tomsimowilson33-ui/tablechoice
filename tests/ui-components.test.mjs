@@ -112,6 +112,7 @@ test("finds a restaurant's linked menu and reads structured website menu data", 
   const { discoverMenuCandidates, discoverMenuUrls, extractMenuOptionsFromHtml } = await vite.ssrLoadModule("/app/api/menu-import/route.ts");
   const homepage = '<main><a href="/documents/dinner-menu.pdf">Dinner menu</a><a href="/documents/drinks-menu.pdf">Drinks menu</a><a href="/desserts">Dessert menu</a></main>';
   assert.deepEqual(discoverMenuUrls(homepage, "https://restaurant.example/visit").sort(), ["https://restaurant.example/documents/dinner-menu.pdf", "https://restaurant.example/documents/drinks-menu.pdf", "https://restaurant.example/desserts"].sort());
+  assert.equal(discoverMenuCandidates(homepage, "https://restaurant.example/visit").find((candidate) => candidate.label === "Drinks menu")?.kind, "drinks");
 
   const locationPage = '<a href="/home-1">FRESHWATER</a><a href="/about-1">COLLAROY</a>';
   assert.deepEqual(discoverMenuCandidates(locationPage, "https://restaurant.example/", "Freshie Mex - Collaroy Pittwater Road").map((candidate) => candidate.url), ["https://restaurant.example/about-1"]);
@@ -131,4 +132,12 @@ test("finds a restaurant's linked menu and reads structured website menu data", 
   const options = extractMenuOptionsFromHtml(menuPage);
   assert.deepEqual(options.mains[0], { name: "Garden risotto", description: "Peas, herbs and parmesan (V)", price: "£18.50", dietary: ["Vegetarian"] });
   assert.equal(options.mains.length, 3);
+});
+
+test("keeps multi-item guest choices separate and excludes None from venue totals", async () => {
+  const { bulletChoiceDraft, choiceTotal, splitChoiceItems } = await vite.ssrLoadModule("/lib/choices.ts");
+  assert.equal(bulletChoiceDraft("Soup $12\nBread $4"), "- Soup $12\n- Bread $4");
+  assert.deepEqual(splitChoiceItems("- Soup $12\n- Bread $4"), ["Soup $12", "Bread $4"]);
+  assert.deepEqual(splitChoiceItems("None"), []);
+  assert.equal(choiceTotal("- Soup $12\n- Bread $4"), 16);
 });

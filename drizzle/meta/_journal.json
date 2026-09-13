@@ -43,6 +43,13 @@
       "when": 1789169094744,
       "tag": "0005_aromatic_blonde_phantom",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1789343006675,
+      "tag": "0006_dapper_doorman",
+      "breakpoints": true
     }
   ]
 }

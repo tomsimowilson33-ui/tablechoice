@@ -10,17 +10,18 @@ test("includes the complete TableChoice guest and organiser flows", async () => 
   assert.match(source, /Find a restaurant/);
   assert.match(source, /Google Places/);
   assert.match(source, /OpenStreetMap contributors/);
-  assert.match(source, /Guest link ready/);
+  assert.match(source, /Invite guests/);
   assert.match(source, /PDF or image menu/);
   assert.match(source, /Find all menus/);
   assert.match(source, /Reservation meal/);
   assert.match(source, /Keep in mind: this is a/);
   assert.match(source, /Menu shown/);
   assert.match(source, /Choice deadline/);
-  assert.match(source, /Email reminder/);
+  assert.match(source, /Share reminder/);
   assert.match(source, /Venue CSV/);
   assert.match(source, /Restaurant colour/);
-  assert.match(source, /Version 6\.1/);
+  assert.match(source, /Version 6\.2/);
+  assert.match(source, /Personal links, QR codes and progress/);
   assert.doesNotMatch(source, /Demo ready|WILSON26|Wilson Party|Bartons Mill/);
 });
 
@@ -47,7 +48,7 @@ test("Cloudflare version has portable account security and no Sites-only sign-in
   assert.match(authRoute, /recordAuthAttempt/);
   assert.match(appSource, /guest-order-workspace/);
   assert.match(appSource, /None for this section/);
-  assert.match(appSource, /Version 6\.1/);
+  assert.match(appSource, /Version 6\.2/);
   assert.match(workerConfig, /"name": "tablechoice"/);
   assert.doesNotMatch(`${appSource}\n${authSource}\n${authRoute}`, /signin-with-chatgpt|oai-authenticated-user/);
 });
