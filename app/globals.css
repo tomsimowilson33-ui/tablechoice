@@ -292,6 +292,10 @@ h2, h3, p { overflow-wrap: anywhere; }
 .choice-editor textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; line-height: 1.65; }
 .voice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 3px; }
 .voice-actions button { min-height: 40px; }
+.voice-actions .listening { border-color: #b42318; background: #fff1f0; color: #8f1d16; }
+.voice-listening-status { display: flex; align-items: center; gap: .55rem; margin: .2rem 0 0; color: var(--event-brand, #173f32); font-size: .88rem; }
+.voice-listening-status > span { width: .65rem; height: .65rem; flex: 0 0 auto; border-radius: 999px; background: #d92d20; box-shadow: 0 0 0 0 rgba(217, 45, 32, .35); animation: voice-listening-pulse 1.4s infinite; }
+@keyframes voice-listening-pulse { 70% { box-shadow: 0 0 0 .45rem rgba(217, 45, 32, 0); } 100% { box-shadow: 0 0 0 0 rgba(217, 45, 32, 0); } }
 .submission-actions { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 12px; border: 1px solid #cfe0d6; border-radius: 11px; background: #f0f7f3; }
 .submission-actions span { color: #627169; font-size: .75rem; line-height: 1.4; }
 .empty-state { display: grid; justify-items: center; padding: 42px 20px 26px; color: #718078; text-align: center; }

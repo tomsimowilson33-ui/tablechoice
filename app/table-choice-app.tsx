@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { BookOpen, CalendarDays, Check, ChefHat, ChevronLeft, ChevronRight, CircleSlash2, ClipboardCheck, Copy, Download, ExternalLink, FileText, Home, Link2, LoaderCircle, Mail, MapPin, Mic, Pencil, Plus, Printer, QrCode, Search, Send, Share2, Smartphone, Trash2, Upload, UserRound, Users, Volume2, X } from "lucide-react";
 import QRCode from "qrcode";
 import { Button } from "@/components/ui/button";
@@ -9,16 +9,22 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import type { EventMenu, MealType, MenuCourseKey, MenuEvent, MenuKind } from "@/lib/events";
+import { MENU_COURSE_FIELDS, type EventMenu, type MealType, type MenuCourseKey, type MenuEvent, type MenuKind } from "@/lib/events";
 import { bulletChoiceDraft, choiceTotal, isNoChoice, splitChoiceItems } from "@/lib/choices";
+import { menuItemValue, normalizeMenuItem, type MenuItem, type MenuOptions } from "@/lib/menu";
 import { createPasswordSalt, derivePasswordProof, PASSWORD_PROOF_ITERATIONS, PASSWORD_PROOF_VERSION } from "@/lib/password-proof";
+import { isAgeRestrictedDrinkChoice, matchSpokenMenuItems } from "@/lib/voice-menu";
 
 type GuestOrder = { id: string; guestName: string; guestEmail: string | null; starter: string; main: string; dessert: string; hotDrink: string; dietaryNotes: string; updatedAt: number };
 type VenueResult = { placeId: string; provider: "google" | "openstreetmap"; name: string; address: string; website: string | null; menuUrl: string | null; mapsUrl: string | null; type: string };
 type OrganizerUser = { displayName: string; email: string } | null;
 type Message = { type: "success" | "error"; text: string } | null;
 type SavedGuestEvent = { event: MenuEvent; guestName: string; guestEmail: string; starter: string; main: string; dessert: string; hotDrink: string; dietaryNotes: string; savedAt: number };
-type CreateState = { venueName: string; venueAddress: string; osmPlaceId: string; partyName: string; eventDate: string; responseDeadline: string; menuUrl: string; menus: EventMenu[]; mealType: "" | MealType; accessCode: string; brandColor: string; logoUrl: string; enabledCourses: MenuCourseKey[]; invitedGuestsText: string; restaurantEmail: string };
+type CreateState = { venueName: string; venueAddress: string; osmPlaceId: string; partyName: string; eventDate: string; responseDeadline: string; menuUrl: string; menus: EventMenu[]; mealType: "" | MealType; accessCode: string; brandColor: string; logoUrl: string; enabledCourses: MenuCourseKey[]; invitedGuestsText: string; restaurantEmail: string; starters: MenuItem[]; mains: MenuItem[]; desserts: MenuItem[]; hotDrinks: MenuItem[] };
+
+type SpeechResultLike = { isFinal?: boolean; 0?: { transcript?: string } };
+type RecognitionLike = { lang: string; interimResults: boolean; continuous: boolean; start: () => void; stop: () => void; abort?: () => void; onresult: ((event: { results: ArrayLike<SpeechResultLike> }) => void) | null; onend: (() => void) | null; onerror: ((event: { error?: string }) => void) | null };
+type RecognitionConstructor = new () => RecognitionLike;
 
 const ALL_COURSES: MenuCourseKey[] = ["starter", "main", "dessert", "hotDrink"];
 const COURSE_DETAILS: Record<MenuCourseKey, { label: string; shortLabel: string; prompt: string; placeholder: string; orderField: keyof Pick<GuestOrder, "starter" | "main" | "dessert" | "hotDrink"> }> = {
@@ -29,7 +35,7 @@ const COURSE_DETAILS: Record<MenuCourseKey, { label: string; shortLabel: string;
 };
 const MEAL_TYPE_LABELS: Record<MealType, string> = { breakfast: "Breakfast", brunch: "Brunch", lunch: "Lunch", dinner: "Dinner", supper: "Supper", afternoonTea: "Afternoon tea", highTea: "High tea", drinksOnly: "Drinks only", other: "Other meal" };
 const MENU_KIND_LABELS: Record<MenuKind, string> = { food: "Food menu", breakfast: "Breakfast menu", brunch: "Brunch menu", lunch: "Lunch menu", dinner: "Dinner menu", dessert: "Dessert menu", drinks: "Drinks menu", other: "Other menu" };
-const defaultCreate: CreateState = { venueName: "", venueAddress: "", osmPlaceId: "", partyName: "", eventDate: "", responseDeadline: "", menuUrl: "", menus: [], mealType: "", accessCode: "", brandColor: "#173f32", logoUrl: "", enabledCourses: [...ALL_COURSES], invitedGuestsText: "", restaurantEmail: "" };
+const defaultCreate: CreateState = { venueName: "", venueAddress: "", osmPlaceId: "", partyName: "", eventDate: "", responseDeadline: "", menuUrl: "", menus: [], mealType: "", accessCode: "", brandColor: "#173f32", logoUrl: "", enabledCourses: [...ALL_COURSES], invitedGuestsText: "", restaurantEmail: "", starters: [], mains: [], desserts: [], hotDrinks: [] };
 const SAVED_GUEST_EVENTS_KEY = "tablechoice-guest-events-v1";
 
 function inferredMenuKind(label: string): MenuKind {
@@ -84,6 +90,41 @@ function venueChoiceText(value: string) {
 
 function hasChoice(value: string) {
   return isNoChoice(value) || splitChoiceItems(value).length > 0;
+}
+
+function cleanMenuOptions(value: unknown): MenuOptions {
+  const source = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const clean = (key: keyof MenuOptions) => Array.isArray(source[key]) ? source[key].map(normalizeMenuItem).filter((item): item is MenuItem => Boolean(item)).slice(0, 80) : [];
+  return { starters: clean("starters"), mains: clean("mains"), desserts: clean("desserts"), hotDrinks: clean("hotDrinks") };
+}
+
+function mergeClientMenuOptions(...values: MenuOptions[]): MenuOptions {
+  const merged: MenuOptions = { starters: [], mains: [], desserts: [], hotDrinks: [] };
+  for (const key of Object.keys(merged) as Array<keyof MenuOptions>) {
+    const seen = new Set<string>();
+    for (const value of values) {
+      for (const item of value[key]) {
+        const identity = menuItemValue(item).toLowerCase();
+        if (!seen.has(identity) && merged[key].length < 80) { seen.add(identity); merged[key].push(item); }
+      }
+    }
+  }
+  return merged;
+}
+
+function usableMenuItems(event: MenuEvent, course: MenuCourseKey) {
+  const items = event[MENU_COURSE_FIELDS[course]].filter((item) => !/^(?:enabled|none|not required)$/i.test(item.name.trim()));
+  return course === "hotDrink" ? items.filter((item) => !isAgeRestrictedDrinkChoice(`${item.name} ${item.description ?? ""}`)) : items;
+}
+
+function addDetectedOptions(event: MenuEvent, options: MenuOptions): MenuEvent {
+  return {
+    ...event,
+    starters: options.starters.length ? options.starters : event.starters,
+    mains: options.mains.length ? options.mains : event.mains,
+    desserts: options.desserts.length ? options.desserts : event.desserts,
+    hotDrinks: options.hotDrinks.length ? options.hotDrinks : event.hotDrinks,
+  };
 }
 
 async function shareOrCopy(title: string, text: string, onCopied: () => void) {
@@ -250,7 +291,19 @@ function GuestFlow() {
   const [savedEvents, setSavedEvents] = useState<SavedGuestEvent[]>(readSavedGuestEvents);
   const [submitted, setSubmitted] = useState(false);
   const [listeningCourse, setListeningCourse] = useState<MenuCourseKey | null>(null);
+  const [speakingCourse, setSpeakingCourse] = useState<MenuCourseKey | null>(null);
+  const [detectingMenuOptions, setDetectingMenuOptions] = useState(false);
   const [editingFromReview, setEditingFromReview] = useState(false);
+  const recognitionRef = useRef<RecognitionLike | null>(null);
+  const listeningCourseRef = useRef<MenuCourseKey | null>(null);
+  const menuOptionsRequestRef = useRef<{ eventId: string; promise: Promise<MenuEvent> } | null>(null);
+  const menuOptionsAttemptedRef = useRef(new Set<string>());
+
+  useEffect(() => () => {
+    recognitionRef.current?.abort?.();
+    recognitionRef.current = null;
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  }, []);
 
   useEffect(() => {
     const localEvents = readSavedGuestEvents();
@@ -293,6 +346,30 @@ function GuestFlow() {
     localStorage.setItem(SAVED_GUEST_EVENTS_KEY, JSON.stringify(limited));
   }
 
+  async function ensureMenuOptions(source: MenuEvent) {
+    const allCoursesDetected = eventCourses(source).every((course) => usableMenuItems(source, course).length > 0);
+    if (allCoursesDetected || menuOptionsAttemptedRef.current.has(source.id)) return source;
+    if (menuOptionsRequestRef.current?.eventId === source.id) return menuOptionsRequestRef.current.promise;
+
+    setDetectingMenuOptions(true);
+    const promise = (async () => {
+      try {
+        const data = await readJson(fetch("/api/menu-options", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ eventId: source.id }) }));
+        const enriched = addDetectedOptions(source, cleanMenuOptions(data.options));
+        setEvent((current) => current?.id === source.id ? enriched : current);
+        return enriched;
+      } catch {
+        return source;
+      } finally {
+        menuOptionsAttemptedRef.current.add(source.id);
+        if (menuOptionsRequestRef.current?.eventId === source.id) menuOptionsRequestRef.current = null;
+        setDetectingMenuOptions(false);
+      }
+    })();
+    menuOptionsRequestRef.current = { eventId: source.id, promise };
+    return promise;
+  }
+
   async function openSavedEvent(saved: SavedGuestEvent) {
     setEvent(saved.event); setPartyName(saved.event.partyName); setEventDate(saved.event.eventDate); setGuestName(saved.guestName); setGuestEmail(saved.guestEmail); setStarter(saved.starter); setMain(saved.main); setDessert(saved.dessert); setHotDrink(saved.hotDrink); setDietaryNotes(saved.dietaryNotes); setStepIndex(eventCourses(saved.event).length); setEditingFromReview(false); setSubmitted(false); setMessage(null);
     window.history.replaceState({}, "", `/?event=${encodeURIComponent(saved.event.id)}&guest=${encodeURIComponent(saved.guestName)}`);
@@ -307,6 +384,9 @@ function GuestFlow() {
   }
 
   function guestHome() {
+    stopListening();
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    setSpeakingCourse(null);
     setEvent(null); setMessage(null); setSubmitted(false); setStepIndex(0); setEditingFromReview(false);
     window.history.replaceState({}, "", window.location.pathname);
   }
@@ -365,12 +445,46 @@ function GuestFlow() {
     else setHotDrink(value);
   }
 
+  function appendCourseValues(course: MenuCourseKey, values: string[]) {
+    const append = (current: string) => {
+      const existing = isNoChoice(current) ? [] : splitChoiceItems(current);
+      const unique = [...new Map([...existing, ...values].map((item) => [item.toLowerCase(), item])).values()];
+      return unique.map((item) => `- ${item}`).join("\n");
+    };
+    if (course === "starter") setStarter(append);
+    else if (course === "main") setMain(append);
+    else if (course === "dessert") setDessert(append);
+    else setHotDrink(append);
+  }
+
+  function stopListening() {
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    listeningCourseRef.current = null;
+    setListeningCourse(null);
+    try { recognition?.stop(); } catch { recognition?.abort?.(); }
+  }
+
   function openCourseStep(index: number, fromReview = false) {
+    stopListening();
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    setSpeakingCourse(null);
     setEditingFromReview((current) => current || fromReview || stepIndex === activeCourses.length);
     setStepIndex(index);
   }
 
+  function openReviewStep() {
+    stopListening();
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    setSpeakingCourse(null);
+    setEditingFromReview(false);
+    setStepIndex(activeCourses.length);
+  }
+
   function finishCourseStep() {
+    stopListening();
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    setSpeakingCourse(null);
     if (editingFromReview) {
       setEditingFromReview(false);
       setStepIndex(activeCourses.length);
@@ -379,33 +493,80 @@ function GuestFlow() {
     setStepIndex((current) => Math.min(current + 1, activeCourses.length));
   }
 
-  function readChoiceAloud(course: MenuCourseKey) {
+  async function readChoiceAloud(course: MenuCourseKey) {
+    if (!event) return;
     if (!("speechSynthesis" in window)) { setMessage({ type: "error", text: "Text-to-speech is not supported by this browser." }); return; }
-    const items = splitChoiceItems(courseValue(course));
-    const words = items.length ? items.join(". ") : `No ${COURSE_DETAILS[course].label.toLowerCase()} selected yet.`;
+    if (speakingCourse === course) { window.speechSynthesis.cancel(); setSpeakingCourse(null); return; }
+    stopListening();
     window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(new SpeechSynthesisUtterance(words));
+    setSpeakingCourse(course);
+    const loaded = await ensureMenuOptions(event);
+    const items = usableMenuItems(loaded, course);
+    const section = COURSE_DETAILS[course].label.toLowerCase();
+    const phrases = [`You are currently choosing your ${section}.`];
+    if (items.length) {
+      phrases.push(`I found ${items.length} ${items.length === 1 ? "option" : "options"} for this section.`);
+      phrases.push(...items.map((item, index) => `Option ${index + 1}. ${item.name}${item.price ? `. Price ${item.price}` : ""}.`));
+    } else {
+      phrases.push(`I could not reliably detect a list of ${section} options. Please use the original restaurant menu shown beside the form.`);
+    }
+    phrases.forEach((phrase, index) => {
+      const utterance = new SpeechSynthesisUtterance(phrase);
+      utterance.lang = "en-AU";
+      utterance.rate = 0.92;
+      if (index === phrases.length - 1) utterance.onend = () => setSpeakingCourse(null);
+      utterance.onerror = () => setSpeakingCourse(null);
+      window.speechSynthesis.speak(utterance);
+    });
   }
 
-  function dictateChoice(course: MenuCourseKey) {
-    type SpeechResult = { 0: { transcript: string } };
-    type Recognition = { lang: string; interimResults: boolean; continuous: boolean; start: () => void; onresult: ((event: { results: ArrayLike<SpeechResult> }) => void) | null; onend: (() => void) | null; onerror: (() => void) | null };
-    type RecognitionConstructor = new () => Recognition;
+  async function dictateChoice(course: MenuCourseKey) {
+    if (!event) return;
+    if (listeningCourse === course && recognitionRef.current) { stopListening(); return; }
+    stopListening();
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    setSpeakingCourse(null);
+    const loaded = await ensureMenuOptions(event);
     const speechWindow = window as typeof window & { SpeechRecognition?: RecognitionConstructor; webkitSpeechRecognition?: RecognitionConstructor };
     const Constructor = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
     if (!Constructor) { setMessage({ type: "error", text: "Voice typing is not supported here. Try Safari or Chrome, or type the item instead." }); return; }
     const recognition = new Constructor();
-    recognition.lang = "en-AU"; recognition.interimResults = false; recognition.continuous = false;
+    recognition.lang = "en-AU"; recognition.interimResults = false; recognition.continuous = true;
     recognition.onresult = (speechEvent) => {
-      const transcript = Array.from(speechEvent.results).map((result) => result[0]?.transcript ?? "").join(" ").trim();
+      const transcript = Array.from(speechEvent.results).filter((result) => result.isFinal !== false).map((result) => result[0]?.transcript ?? "").join(" ").trim();
       if (transcript) {
-        const currentItems = splitChoiceItems(courseValue(course));
-        setCourseValue(course, [...currentItems, transcript].map((item) => `- ${item}`).join("\n"));
+        if (/^(?:none|nothing|no choice|skip this)(?: please)?[.!]?$/i.test(transcript)) {
+          setCourseValue(course, "None");
+          setMessage({ type: "success", text: `None selected for ${COURSE_DETAILS[course].label.toLowerCase()}.` });
+          return;
+        }
+        if (course === "hotDrink" && isAgeRestrictedDrinkChoice(transcript)) {
+          setMessage({ type: "error", text: "Voice selection is limited to non-alcoholic drink choices. You can choose another listed drink." });
+          return;
+        }
+        const matched = matchSpokenMenuItems(transcript, usableMenuItems(loaded, course), course === "hotDrink");
+        appendCourseValues(course, matched.length ? matched : [transcript]);
+        setMessage({ type: "success", text: matched.length ? `${matched.length} menu ${matched.length === 1 ? "choice" : "choices"} added to your ${COURSE_DETAILS[course].label.toLowerCase()}.` : `“${transcript}” was added. Check that it matches the menu wording.` });
       }
     };
-    recognition.onerror = () => { setListeningCourse(null); setMessage({ type: "error", text: "Voice typing could not hear a choice. Please try again or type it." }); };
-    recognition.onend = () => setListeningCourse(null);
-    setListeningCourse(course); recognition.start();
+    recognition.onerror = (speechError) => {
+      if (speechError.error === "no-speech" || speechError.error === "aborted") return;
+      recognitionRef.current = null; listeningCourseRef.current = null; setListeningCourse(null);
+      setMessage({ type: "error", text: speechError.error === "not-allowed" || speechError.error === "service-not-allowed" ? "Microphone access was blocked. Allow microphone access for TableChoice, then try again." : "Voice listening stopped unexpectedly. Click the button to try again or type the item." });
+    };
+    recognition.onend = () => {
+      if (recognitionRef.current !== recognition || listeningCourseRef.current !== course) return;
+      window.setTimeout(() => {
+        if (recognitionRef.current === recognition && listeningCourseRef.current === course) {
+          try { recognition.start(); } catch { stopListening(); }
+        }
+      }, 250);
+    };
+    recognitionRef.current = recognition;
+    listeningCourseRef.current = course;
+    setListeningCourse(course);
+    setMessage(null);
+    try { recognition.start(); } catch { stopListening(); setMessage({ type: "error", text: "The microphone could not start. Check the browser permission and try again." }); }
   }
 
   const allChoicesComplete = activeCourses.every((course) => hasChoice(courseValue(course)));
@@ -432,22 +593,22 @@ function GuestFlow() {
           <div className="wizard-progress" aria-label={`Step ${stepIndex + 1} of ${totalSteps}`}><div><span>Step {stepIndex + 1} of {totalSteps}</span><strong>{Math.round(progress)}%</strong></div><span className="wizard-progress-track"><span style={{ width: `${progress}%` }} /></span></div>
           <nav className="course-step-tabs" aria-label="Meal choice sections">
             {activeCourses.map((course, index) => <button type="button" key={course} className={stepIndex === index ? "active" : hasChoice(courseValue(course)) ? "complete" : ""} onClick={() => openCourseStep(index)}><span>{hasChoice(courseValue(course)) ? <Check size={13} /> : index + 1}</span>{COURSE_DETAILS[course].shortLabel}</button>)}
-            <button type="button" className={stepIndex === activeCourses.length ? "active" : ""} onClick={() => { setEditingFromReview(false); setStepIndex(activeCourses.length); }}><span>{activeCourses.length + 1}</span>Review</button>
+            <button type="button" className={stepIndex === activeCourses.length ? "active" : ""} onClick={openReviewStep}><span>{activeCourses.length + 1}</span>Review</button>
           </nav>
           {currentCourse ? <div className="course-choice-step" key={currentCourse}>
             <p className="eyebrow">{COURSE_DETAILS[currentCourse].label}</p>
             <h3>{COURSE_DETAILS[currentCourse].prompt}</h3>
             <p>Look at the original menu beside this form. Add each item on its own line, or select <strong>None</strong> if you do not want one.</p>
-            <div className="field-stack choice-editor"><Label htmlFor={`choice-${currentCourse}`}>Your {COURSE_DETAILS[currentCourse].label.toLowerCase()}</Label><Textarea id={`choice-${currentCourse}`} value={isNoChoice(courseValue(currentCourse)) ? "" : bulletChoiceDraft(courseValue(currentCourse))} onChange={(e) => setCourseValue(currentCourse, bulletChoiceDraft(e.target.value))} placeholder={`- ${COURSE_DETAILS[currentCourse].placeholder}\n- Add another choice on a new line`} rows={5} maxLength={800} /><p className="field-help">Every new line becomes a separate restaurant item. The dash is added automatically.</p><div className="voice-actions"><Button type="button" variant="outline" onClick={() => dictateChoice(currentCourse)} disabled={listeningCourse === currentCourse}><Mic />{listeningCourse === currentCourse ? "Listening…" : "Voice type"}</Button><Button type="button" variant="outline" onClick={() => readChoiceAloud(currentCourse)}><Volume2 />Read aloud</Button></div></div>
+            <div className="field-stack choice-editor"><Label htmlFor={`choice-${currentCourse}`}>Your {COURSE_DETAILS[currentCourse].label.toLowerCase()}</Label><Textarea id={`choice-${currentCourse}`} value={isNoChoice(courseValue(currentCourse)) ? "" : bulletChoiceDraft(courseValue(currentCourse))} onChange={(e) => setCourseValue(currentCourse, bulletChoiceDraft(e.target.value))} placeholder={`- ${COURSE_DETAILS[currentCourse].placeholder}\n- Add another choice on a new line`} rows={5} maxLength={800} /><p className="field-help">Every new line becomes a separate restaurant item. The dash is added automatically.</p><div className="voice-actions"><Button type="button" variant="outline" className={listeningCourse === currentCourse ? "listening" : ""} aria-pressed={listeningCourse === currentCourse} onClick={() => void dictateChoice(currentCourse)} disabled={detectingMenuOptions}><Mic />{detectingMenuOptions ? "Checking menu…" : listeningCourse === currentCourse ? "Stop listening" : "Voice choices"}</Button><Button type="button" variant="outline" aria-pressed={speakingCourse === currentCourse} onClick={() => void readChoiceAloud(currentCourse)} disabled={detectingMenuOptions}><Volume2 />{speakingCourse === currentCourse ? "Stop reading" : "Read menu aloud"}</Button></div>{listeningCourse === currentCourse && <p className="voice-listening-status" role="status"><span />Listening for your {COURSE_DETAILS[currentCourse].label.toLowerCase()} choices. Click <strong>Stop listening</strong> when finished.</p>}</div>
             <button type="button" className={`none-choice ${courseValue(currentCourse) === "None" ? "selected" : ""}`} aria-pressed={courseValue(currentCourse) === "None"} onClick={() => setCourseValue(currentCourse, "None")}><CircleSlash2 size={19} /><span><strong>None for this section</strong><small>Select this if you do not want a {COURSE_DETAILS[currentCourse].label.toLowerCase()}.</small></span>{courseValue(currentCourse) === "None" && <Check size={18} />}</button>
-            <div className="wizard-actions">{editingFromReview ? <Button type="button" variant="outline" onClick={() => { setEditingFromReview(false); setStepIndex(activeCourses.length); }}><ChevronLeft />Review</Button> : stepIndex > 0 ? <Button type="button" variant="outline" onClick={() => setStepIndex((current) => current - 1)}><ChevronLeft />Back</Button> : <span />}<Button type="button" className="primary-button" onClick={finishCourseStep} disabled={!hasChoice(courseValue(currentCourse))}>{editingFromReview ? "Return to review" : "Next"} <ChevronRight /></Button></div>
+            <div className="wizard-actions">{editingFromReview ? <Button type="button" variant="outline" onClick={openReviewStep}><ChevronLeft />Review</Button> : stepIndex > 0 ? <Button type="button" variant="outline" onClick={() => openCourseStep(stepIndex - 1)}><ChevronLeft />Back</Button> : <span />}<Button type="button" className="primary-button" onClick={finishCourseStep} disabled={!hasChoice(courseValue(currentCourse))}>{editingFromReview ? "Return to review" : "Next"} <ChevronRight /></Button></div>
           </div> : <div className="course-choice-step review-step">
             <p className="eyebrow">Review</p><h3>Check your meal choices</h3><p>Make sure each item matches the original restaurant menu before saving.</p>
             <div className="choice-review-list">{activeCourses.map((course, index) => <button type="button" key={course} onClick={() => openCourseStep(index, true)}><span><small>{COURSE_DETAILS[course].label}</small><strong>{courseValue(course) || "Not entered"}</strong></span><span>Edit</span></button>)}</div>
             <div className="field-stack"><Label htmlFor="dietary">Allergies or dietary requirements</Label><Textarea id="dietary" value={dietaryNotes} onChange={(e) => setDietaryNotes(e.target.value)} placeholder="Tell the venue about allergies or dietary needs. Write ‘None’ if there aren't any." rows={3} /><p className="field-help">The venue should confirm serious allergies directly with each guest.</p></div>
             <StatusMessage message={message} />
             {submitted && <div className="submission-actions"><Button type="button" variant="outline" onClick={guestHome}><Home />Go to guest home</Button><span>You can reopen this event from your saved events to edit and submit again.</span></div>}
-            <div className="wizard-actions"><Button type="button" variant="outline" onClick={() => setStepIndex(Math.max(0, activeCourses.length - 1))}><ChevronLeft />Back</Button><Button className="primary-button" type="submit" disabled={closed || loading || !guestName.trim() || !allChoicesComplete}>{loading ? <LoaderCircle className="spin" /> : <ClipboardCheck />}Save all choices</Button></div>
+            <div className="wizard-actions"><Button type="button" variant="outline" onClick={() => openCourseStep(Math.max(0, activeCourses.length - 1), true)}><ChevronLeft />Back</Button><Button className="primary-button" type="submit" disabled={closed || loading || !guestName.trim() || !allChoicesComplete}>{loading ? <LoaderCircle className="spin" /> : <ClipboardCheck />}Save all choices</Button></div>
           </div>}
         </form>
       </div>
@@ -585,8 +746,10 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
       const discovered = Array.isArray(data.menus) ? data.menus.filter((menu): menu is EventMenu => Boolean(menu && typeof menu === "object" && typeof (menu as EventMenu).url === "string")) : [];
       const actualMenuUrl = discovered[0]?.url ?? (typeof data.documentUrl === "string" ? data.documentUrl : typeof data.sourceUrl === "string" ? data.sourceUrl : create.menuUrl);
       const discoveredMenus = discovered.length ? discovered : [{ label: "Restaurant menu", kind: inferredMenuKind(actualMenuUrl), url: actualMenuUrl } as EventMenu];
-      setCreate((current) => ({ ...current, menuUrl: actualMenuUrl, menus: [...new Map(discoveredMenus.map((menu) => [menu.url, menu])).values()] }));
-      setMessage({ type: "success", text: `${discoveredMenus.length} ${discoveredMenus.length === 1 ? "menu was" : "menus were"} found. Guests can switch between every attached menu.` });
+      const detected = cleanMenuOptions(data.options);
+      setCreate((current) => ({ ...current, menuUrl: actualMenuUrl, menus: [...new Map(discoveredMenus.map((menu) => [menu.url, menu])).values()], ...detected }));
+      const detectedCount = Object.values(detected).reduce((sum, items) => sum + items.length, 0);
+      setMessage({ type: "success", text: `${discoveredMenus.length} ${discoveredMenus.length === 1 ? "menu was" : "menus were"} found${detectedCount ? ` with ${detectedCount} detected choices` : ""}. Guests can switch between every attached menu.` });
     } catch (error) {
       setMessage({ type: "error", text: error instanceof Error ? error.message : "The menu link could not be found." });
     } finally { setLoading(false); setMenuProgress(""); }
@@ -601,7 +764,11 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
       const documentUrl = new URL(data.documentUrl, window.location.origin).toString();
       const kind = inferredMenuKind(file.name);
       const attached: EventMenu = { label: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim() || MENU_KIND_LABELS[kind], kind, url: documentUrl };
-      setCreate((current) => ({ ...current, menuUrl: current.menus.length ? current.menuUrl : documentUrl, menus: [...new Map([...current.menus, attached].map((menu) => [menu.url, menu])).values()] }));
+      const detected = cleanMenuOptions(data.options);
+      setCreate((current) => {
+        const merged = mergeClientMenuOptions({ starters: current.starters, mains: current.mains, desserts: current.desserts, hotDrinks: current.hotDrinks }, detected);
+        return { ...current, menuUrl: current.menus.length ? current.menuUrl : documentUrl, menus: [...new Map([...current.menus, attached].map((menu) => [menu.url, menu])).values()], ...merged };
+      });
       setMessage({ type: "success", text: `${file.name} is attached. You can add more menu files before creating the event.` });
     } catch (error) {
       setMessage({ type: "error", text: error instanceof Error ? error.message : "The file could not be saved." });
@@ -631,7 +798,7 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
         detailError = error instanceof Error ? error.message : "Its website could not be loaded automatically.";
       }
     }
-    setCreate((current) => ({ ...current, venueName: venue.name, venueAddress: venue.address, osmPlaceId: venue.placeId, menuUrl: venue.menuUrl || website || "", menus: [] }));
+    setCreate((current) => ({ ...current, venueName: venue.name, venueAddress: venue.address, osmPlaceId: venue.placeId, menuUrl: venue.menuUrl || website || "", menus: [], starters: [], mains: [], desserts: [], hotDrinks: [] }));
     setVenues([]); setVenueSearched(false); setVenueProvider(null);
     setMessage(detailError
       ? { type: "error", text: `${venue.name} was selected. ${detailError}` }
@@ -656,7 +823,7 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
 
   function beginEdit(item: MenuEvent) {
     setEditingEventId(item.id);
-    setCreate({ venueName: item.venueName, venueAddress: item.venueAddress ?? "", osmPlaceId: item.osmPlaceId ?? "", partyName: item.partyName, eventDate: item.eventDate, responseDeadline: item.responseDeadline ?? "", menuUrl: item.menuUrl ?? "", menus: item.menus, mealType: item.mealType, accessCode: "", brandColor: item.brandColor, logoUrl: item.logoUrl ?? "", enabledCourses: eventCourses(item), invitedGuestsText: item.invitedGuests.join("\n"), restaurantEmail: item.restaurantEmail ?? "" });
+    setCreate({ venueName: item.venueName, venueAddress: item.venueAddress ?? "", osmPlaceId: item.osmPlaceId ?? "", partyName: item.partyName, eventDate: item.eventDate, responseDeadline: item.responseDeadline ?? "", menuUrl: item.menuUrl ?? "", menus: item.menus, mealType: item.mealType, accessCode: "", brandColor: item.brandColor, logoUrl: item.logoUrl ?? "", enabledCourses: eventCourses(item), invitedGuestsText: item.invitedGuests.join("\n"), restaurantEmail: item.restaurantEmail ?? "", starters: item.starters, mains: item.mains, desserts: item.desserts, hotDrinks: item.hotDrinks });
     setVenueQuery(item.venueName); setMode("edit"); setMessage(null);
   }
 
@@ -712,8 +879,8 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
           <div className="field-stack"><Label htmlFor="brand-colour">Restaurant colour</Label><div className="colour-field"><Input id="brand-colour" type="color" value={create.brandColor} onChange={(e) => setCreate({ ...create, brandColor: e.target.value })} /><span>{create.brandColor}</span></div></div>
           <div className="field-stack full-span"><Label htmlFor="invited-guests">Invited guest names <span>— optional</span></Label><Textarea id="invited-guests" value={create.invitedGuestsText} onChange={(e) => setCreate({ ...create, invitedGuestsText: e.target.value })} placeholder={'Tom\nJake\nSophie'} rows={5} maxLength={4000} /><p className="field-help">Put one name per line. TableChoice will create a personalised link for each person and show who still needs to respond.</p></div>
           <div className="field-stack full-span"><Label htmlFor="logo-url">Restaurant logo link <span>— optional</span></Label><Input id="logo-url" type="url" value={create.logoUrl} onChange={(e) => setCreate({ ...create, logoUrl: e.target.value })} placeholder="https://restaurant.co.uk/logo.png" /></div>
-          <div className="field-stack full-span"><Label htmlFor="menu-url">Restaurant website or menu link</Label><div className="inline-action"><Input id="menu-url" name="eventMenuUrl" type="url" value={create.menuUrl} onChange={(e) => setCreate({ ...create, menuUrl: e.target.value, menus: [] })} placeholder="https://restaurant.com/menu" autoComplete="url" required /><Button type="button" variant="outline" onClick={importMenu} disabled={loading || !create.menuUrl}><Link2 /> Find all menus</Button></div><p className="field-help">TableChoice checks the restaurant website for food, drinks, dessert, breakfast, lunch and dinner menus.</p></div>
-          {create.menus.length > 0 && <div className="attached-menus full-span"><div className="attached-menus-heading"><div><strong>{create.menus.length} {create.menus.length === 1 ? "menu" : "menus"} attached</strong><span>Check each label and type. Guests can still switch menus themselves.</span></div></div>{create.menus.map((menu, index) => <div className="attached-menu-row" key={`${menu.url}-${index}`}><FileText size={18} /><div><Input aria-label={`Menu ${index + 1} label`} value={menu.label} onChange={(e) => setCreate((current) => ({ ...current, menus: current.menus.map((item, itemIndex) => itemIndex === index ? { ...item, label: e.target.value } : item) }))} maxLength={80} /><a href={menu.url} target="_blank" rel="noreferrer">Preview <ExternalLink size={13} /></a></div><select aria-label={`Menu ${index + 1} type`} className="native-select compact" value={menu.kind} onChange={(e) => setCreate((current) => ({ ...current, menus: current.menus.map((item, itemIndex) => itemIndex === index ? { ...item, kind: e.target.value as MenuKind } : item) }))}>{(Object.keys(MENU_KIND_LABELS) as MenuKind[]).map((kind) => <option value={kind} key={kind}>{MENU_KIND_LABELS[kind]}</option>)}</select><button type="button" className="remove-menu" onClick={() => setCreate((current) => { const menus = current.menus.filter((_, itemIndex) => itemIndex !== index); return { ...current, menus, menuUrl: menus[0]?.url ?? "" }; })}>Remove</button></div>)}</div>}
+          <div className="field-stack full-span"><Label htmlFor="menu-url">Restaurant website or menu link</Label><div className="inline-action"><Input id="menu-url" name="eventMenuUrl" type="url" value={create.menuUrl} onChange={(e) => setCreate({ ...create, menuUrl: e.target.value, menus: [], starters: [], mains: [], desserts: [], hotDrinks: [] })} placeholder="https://restaurant.com/menu" autoComplete="url" required /><Button type="button" variant="outline" onClick={importMenu} disabled={loading || !create.menuUrl}><Link2 /> Find all menus</Button></div><p className="field-help">TableChoice checks the restaurant website for food, drinks, dessert, breakfast, lunch and dinner menus.</p></div>
+          {create.menus.length > 0 && <div className="attached-menus full-span"><div className="attached-menus-heading"><div><strong>{create.menus.length} {create.menus.length === 1 ? "menu" : "menus"} attached</strong><span>Check each label and type. Guests can still switch menus themselves.</span></div></div>{create.menus.map((menu, index) => <div className="attached-menu-row" key={`${menu.url}-${index}`}><FileText size={18} /><div><Input aria-label={`Menu ${index + 1} label`} value={menu.label} onChange={(e) => setCreate((current) => ({ ...current, menus: current.menus.map((item, itemIndex) => itemIndex === index ? { ...item, label: e.target.value } : item) }))} maxLength={80} /><a href={menu.url} target="_blank" rel="noreferrer">Preview <ExternalLink size={13} /></a></div><select aria-label={`Menu ${index + 1} type`} className="native-select compact" value={menu.kind} onChange={(e) => setCreate((current) => ({ ...current, menus: current.menus.map((item, itemIndex) => itemIndex === index ? { ...item, kind: e.target.value as MenuKind } : item) }))}>{(Object.keys(MENU_KIND_LABELS) as MenuKind[]).map((kind) => <option value={kind} key={kind}>{MENU_KIND_LABELS[kind]}</option>)}</select><button type="button" className="remove-menu" onClick={() => setCreate((current) => { const menus = current.menus.filter((_, itemIndex) => itemIndex !== index); return menus.length ? { ...current, menus, menuUrl: menus[0]?.url ?? "" } : { ...current, menus: [], menuUrl: "", starters: [], mains: [], desserts: [], hotDrinks: [] }; })}>Remove</button></div>)}</div>}
           <div className="menu-upload full-span">
             <div className="upload-copy"><Upload size={20} /><div><strong>Or attach a PDF or image menu</strong><span>Guests will see the exact uploaded file. Maximum size: 6 MB.</span></div></div>
             <Input id="menu-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => readUploadedMenu(e.target.files?.[0])} disabled={loading} />
@@ -766,5 +933,5 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
 }
 
 export function TableChoiceApp({ organizerUser, defaultTab, today, startInCreate }: { organizerUser: OrganizerUser; defaultTab: "guest" | "organizer"; today: string; startInCreate: boolean }) {
-  return <main className="app-shell"><header className="topbar"><div className="brand-mark"><ChefHat size={21} /></div><span>TableChoice</span><p>Group meal pre-orders, sorted.</p></header><div className="page-grid"><aside className="story-panel"><div className="story-image" role="img" aria-label="An inviting historic pub dining room" /><div className="story-overlay" /><div className="story-copy"><p className="eyebrow light">One link. Every choice.</p><h1>No more chasing everyone’s dinner order.</h1><p>Guests choose for themselves. Organisers get one clean list ready to send to the venue.</p><div className="story-points"><span><Check /> Personal links, QR codes and progress</span><span><Check /> Every restaurant menu stays visible while choosing</span><span><Check /> Venue-ready email, CSV and PDF exports</span></div></div></aside><div className="workspace"><Tabs defaultValue={defaultTab} className="app-tabs"><TabsList className="tab-list"><TabsTrigger value="guest">Choose my meal</TabsTrigger><TabsTrigger value="organizer">I’m the organiser</TabsTrigger></TabsList><TabsContent value="guest"><GuestFlow /></TabsContent><TabsContent value="organizer"><OrganizerFlow organizerUser={organizerUser} today={today} startInCreate={startInCreate} /></TabsContent></Tabs><footer><span>Version 6.3 · Built for group bookings</span><span>Restaurant search uses Google Places when connected, with <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> fallback · Confirm menu details with the venue</span></footer></div></div></main>;
+  return <main className="app-shell"><header className="topbar"><div className="brand-mark"><ChefHat size={21} /></div><span>TableChoice</span><p>Group meal pre-orders, sorted.</p></header><div className="page-grid"><aside className="story-panel"><div className="story-image" role="img" aria-label="An inviting historic pub dining room" /><div className="story-overlay" /><div className="story-copy"><p className="eyebrow light">One link. Every choice.</p><h1>No more chasing everyone’s dinner order.</h1><p>Guests choose for themselves. Organisers get one clean list ready to send to the venue.</p><div className="story-points"><span><Check /> Personal links, QR codes and progress</span><span><Check /> Every restaurant menu stays visible while choosing</span><span><Check /> Venue-ready email, CSV and PDF exports</span></div></div></aside><div className="workspace"><Tabs defaultValue={defaultTab} className="app-tabs"><TabsList className="tab-list"><TabsTrigger value="guest">Choose my meal</TabsTrigger><TabsTrigger value="organizer">I’m the organiser</TabsTrigger></TabsList><TabsContent value="guest"><GuestFlow /></TabsContent><TabsContent value="organizer"><OrganizerFlow organizerUser={organizerUser} today={today} startInCreate={startInCreate} /></TabsContent></Tabs><footer><span>Version 6.4 · Built for group bookings</span><span>Restaurant search uses Google Places when connected, with <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> fallback · Confirm menu details with the venue</span></footer></div></div></main>;
 }

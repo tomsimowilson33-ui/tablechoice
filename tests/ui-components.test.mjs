@@ -108,6 +108,19 @@ test("keeps manually entered item descriptions and prices together", async () =>
   assert.equal(menuItemValue(item), "Grilled salmon — $34");
 });
 
+test("matches spoken choices to official menu wording", async () => {
+  const { isAgeRestrictedDrinkChoice, matchSpokenMenuItems } = await vite.ssrLoadModule("/lib/voice-menu.ts");
+  const options = [
+    { name: "Chicken Taco", price: "$8" },
+    { name: "Beef Tacos", price: "$9" },
+    { name: "Fresh Lime Soda", price: "$5" },
+  ];
+  assert.deepEqual(matchSpokenMenuItems("Could I have the chicken taco and beef taco please", options), ["Chicken Taco — $8", "Beef Tacos — $9"]);
+  assert.deepEqual(matchSpokenMenuItems("fresh lime sodas", options), ["Fresh Lime Soda — $5"]);
+  assert.equal(isAgeRestrictedDrinkChoice("House wine"), true);
+  assert.equal(isAgeRestrictedDrinkChoice("Fresh lime soda"), false);
+});
+
 test("finds a restaurant's linked menu and reads structured website menu data", async () => {
   const { discoverMenuCandidates, discoverMenuUrls, extractMenuOptionsFromHtml } = await vite.ssrLoadModule("/app/api/menu-import/route.ts");
   const homepage = '<main><a href="/documents/dinner-menu.pdf">Dinner menu</a><a href="/documents/drinks-menu.pdf">Drinks menu</a><a href="/desserts">Dessert menu</a></main>';

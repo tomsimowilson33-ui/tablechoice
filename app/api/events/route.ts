@@ -198,10 +198,10 @@ export async function PATCH(request: Request) {
       responseDeadline,
       brandColor,
       logoUrl,
-      starters: courses.has("starter") ? (existing.starters === "[]" ? JSON.stringify([{ name: "Enabled" }]) : existing.starters) : "[]",
-      mains: courses.has("main") ? (existing.mains === "[]" ? JSON.stringify([{ name: "Enabled" }]) : existing.mains) : "[]",
-      desserts: courses.has("dessert") ? (existing.desserts === "[]" ? JSON.stringify([{ name: "Enabled" }]) : existing.desserts) : "[]",
-      hotDrinks: courses.has("hotDrink") ? (existing.hotDrinks === "[]" ? JSON.stringify([{ name: "Enabled" }]) : existing.hotDrinks) : "[]",
+      starters: Array.isArray(payload.starters) ? storedCourse(courses, "starter", payload.starters, "Enabled") : courses.has("starter") ? (existing.starters === "[]" ? JSON.stringify([{ name: "Enabled" }]) : existing.starters) : "[]",
+      mains: Array.isArray(payload.mains) ? storedCourse(courses, "main", payload.mains, "Enabled") : courses.has("main") ? (existing.mains === "[]" ? JSON.stringify([{ name: "Enabled" }]) : existing.mains) : "[]",
+      desserts: Array.isArray(payload.desserts) ? storedCourse(courses, "dessert", payload.desserts, "Enabled") : courses.has("dessert") ? (existing.desserts === "[]" ? JSON.stringify([{ name: "Enabled" }]) : existing.desserts) : "[]",
+      hotDrinks: Array.isArray(payload.hotDrinks) ? storedCourse(courses, "hotDrink", payload.hotDrinks, "Enabled") : courses.has("hotDrink") ? (existing.hotDrinks === "[]" ? JSON.stringify([{ name: "Enabled" }]) : existing.hotDrinks) : "[]",
     };
     const accessCode = payload.accessCode?.trim() ?? "";
     if (accessCode) {

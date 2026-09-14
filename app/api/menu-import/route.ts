@@ -1,5 +1,6 @@
-import { emptyMenuOptions, menuItemValue, normalizeMenuItem, parseMenuText, type MenuOptions } from "../../../lib/menu";
+import { emptyMenuOptions, menuOptionCount } from "../../../lib/menu";
 import { MENU_KINDS, type EventMenu, type MenuKind } from "../../../lib/events";
+import { extractMenuOptionsFromHtml as extractHtmlOptions, extractMenuOptionsFromPdf, mergeMenuOptions } from "../../../lib/menu-extraction";
 import { fetchPublicMenu, limitedBytes, publicMenuUrl } from "../../../lib/remote-menu";
 
 const HTML_LIMIT = 2_000_000;
@@ -16,97 +17,6 @@ function decodeHtml(text: string) {
     .replace(/&ndash;|&mdash;/gi, "–")
     .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(Number.parseInt(code, 16)))
     .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)));
-}
-
-function visibleText(html: string) {
-  return decodeHtml(
-    html
-      .replace(/<!--([\s\S]*?)-->/g, " ")
-      .replace(/<script[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style[\s\S]*?<\/style>/gi, " ")
-      .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
-      .replace(/<(?:br|hr)\s*\/?>/gi, "\n")
-      .replace(/<\/(?:p|div|li|h[1-6]|section|article|tr|td|dt|dd)>/gi, "\n")
-      .replace(/<[^>]+>/g, " "),
-  )
-    .split(/\n+/)
-    .map((line) => line.replace(/\s+/g, " ").trim())
-    .filter(Boolean)
-    .join("\n");
-}
-
-function currencySymbol(currency: unknown) {
-  if (currency === "GBP") return "£";
-  if (currency === "EUR") return "€";
-  if (currency === "AUD" || currency === "USD" || currency === "NZD" || currency === "CAD") return "$";
-  return "";
-}
-
-function offerPrice(offer: unknown) {
-  const offers = Array.isArray(offer) ? offer : [offer];
-  for (const entry of offers) {
-    if (!entry || typeof entry !== "object") continue;
-    const source = entry as Record<string, unknown>;
-    const specification = source.priceSpecification && typeof source.priceSpecification === "object" ? source.priceSpecification as Record<string, unknown> : null;
-    const price = source.price ?? specification?.price;
-    const currency = source.priceCurrency ?? specification?.priceCurrency;
-    if (typeof price === "number" || typeof price === "string") return `${currencySymbol(currency)}${String(price).trim()}`;
-  }
-  return "";
-}
-
-function jsonLdMenuText(html: string) {
-  const lines: string[] = [];
-  const scripts = html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
-
-  function visit(value: unknown, section = "") {
-    if (Array.isArray(value)) {
-      for (const item of value) visit(item, section);
-      return;
-    }
-    if (!value || typeof value !== "object") return;
-    const node = value as Record<string, unknown>;
-    const types = Array.isArray(node["@type"]) ? node["@type"] : [node["@type"]];
-    const isSection = types.some((type) => type === "MenuSection");
-    const isItem = types.some((type) => type === "MenuItem");
-    const nextSection = isSection && typeof node.name === "string" ? node.name : section;
-
-    if (isSection && nextSection) lines.push(nextSection);
-    if (isItem && typeof node.name === "string") {
-      const price = offerPrice(node.offers);
-      lines.push(`${node.name}${price ? ` ${price}` : ""}`);
-      if (typeof node.description === "string") lines.push(node.description);
-      return;
-    }
-
-    for (const key of ["hasMenuSection", "hasMenuItem", "hasMenu", "mainEntity", "@graph"]) {
-      if (node[key]) visit(node[key], nextSection);
-    }
-  }
-
-  for (const match of scripts) {
-    try { visit(JSON.parse(decodeHtml(match[1]))); } catch { /* Ignore invalid third-party metadata. */ }
-  }
-  return lines.join("\n");
-}
-
-function mergeOptions(...menus: MenuOptions[]) {
-  const merged = emptyMenuOptions();
-  for (const key of Object.keys(merged) as Array<keyof MenuOptions>) {
-    const seen = new Set<string>();
-    for (const menu of menus) {
-      for (const value of menu[key]) {
-        const item = normalizeMenuItem(value);
-        if (!item) continue;
-        const identity = menuItemValue(item).toLowerCase();
-        if (seen.has(identity)) continue;
-        seen.add(identity);
-        merged[key].push(item);
-        if (merged[key].length >= 80) break;
-      }
-    }
-  }
-  return merged;
 }
 
 function inferredMenuKind(label: string, url: URL): MenuKind {
@@ -171,7 +81,7 @@ function normalizedMenu(entry: { url: URL; label: string; kind: MenuKind }): Eve
 }
 
 export function extractMenuOptionsFromHtml(html: string) {
-  return mergeOptions(parseMenuText(jsonLdMenuText(html)), parseMenuText(visibleText(html)));
+  return extractHtmlOptions(html);
 }
 
 function isDocument(url: URL, contentType: string) {
@@ -191,6 +101,8 @@ export async function POST(request: Request) {
     const queue: Array<{ url: URL; label: string; kind: MenuKind; discovered: boolean }> = [{ url: firstUrl, label: "Restaurant menu", kind: inferredMenuKind("", firstUrl), discovered: false }];
     const visited = new Set<string>();
     const found = new Map<string, EventMenu>();
+    let options = emptyMenuOptions();
+    let analysedDocuments = 0;
     for (let attempt = 0; queue.length && attempt < 14; attempt += 1) {
       const queued = queue.shift()!;
       const requestedUrl = queued.url;
@@ -203,14 +115,24 @@ export async function POST(request: Request) {
       if (isDocument(fetched.finalUrl, contentType)) {
         const menu = normalizedMenu({ ...queued, url: fetched.finalUrl });
         found.set(menu.url, menu);
+        const isPdf = contentType.includes("application/pdf") || /\.pdf(?:$|\?)/i.test(fetched.finalUrl.toString());
+        if (isPdf && analysedDocuments < 4) {
+          analysedDocuments += 1;
+          try {
+            const documentBytes = await limitedBytes(fetched.response, 8 * 1024 * 1024);
+            options = mergeMenuOptions(options, await extractMenuOptionsFromPdf(documentBytes, menu.kind));
+          } catch { /* The original menu remains attached even if its text cannot be extracted. */ }
+        }
         continue;
       }
       if (!contentType.includes("html") && !contentType.includes("text")) continue;
 
       const bytes = await limitedBytes(fetched.response, HTML_LIMIT);
       const html = new TextDecoder().decode(bytes);
+      const pageOptions = extractHtmlOptions(html, queued.kind);
+      options = mergeMenuOptions(options, pageOptions);
       const candidates = menuLinks(html, fetched.finalUrl, venueHint.slice(0, 240));
-      const looksLikeMenuPage = queued.discovered || MENU_LINK.test(`${fetched.finalUrl.pathname} ${fetched.finalUrl.search}`) || extractMenuOptionsFromHtml(html).mains.length > 0;
+      const looksLikeMenuPage = queued.discovered || MENU_LINK.test(`${fetched.finalUrl.pathname} ${fetched.finalUrl.search}`) || menuOptionCount(pageOptions) > 0;
       if (looksLikeMenuPage) {
         const menu = normalizedMenu({ ...queued, url: fetched.finalUrl });
         found.set(menu.url, menu);
@@ -221,7 +143,7 @@ export async function POST(request: Request) {
     }
 
     const menus = [...found.values()].slice(0, 12);
-    if (menus.length) return Response.json({ menus, sourceUrl: menus[0].url, documentUrl: menus.length === 1 && /\.(?:pdf|png|jpe?g|webp)(?:$|\?)/i.test(menus[0].url) ? menus[0].url : undefined, options: emptyMenuOptions(), previewOnly: true });
+    if (menus.length) return Response.json({ menus, sourceUrl: menus[0].url, documentUrl: menus.length === 1 && /\.(?:pdf|png|jpe?g|webp)(?:$|\?)/i.test(menus[0].url) ? menus[0].url : undefined, options, previewOnly: menuOptionCount(options) === 0 });
     return Response.json({ error: "TableChoice could not find a menu page on that website. Paste the direct Menu link, or upload the restaurant’s PDF or image." }, { status: 422 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";

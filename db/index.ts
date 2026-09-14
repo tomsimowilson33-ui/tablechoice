@@ -129,12 +129,12 @@ export async function ensureDatabase() {
       .join("\n");
     schemaReady = db.exec(executableSchema).then(async () => {
       const columns = await db.prepare("PRAGMA table_info(events)").all<{ name: string }>();
-      const existing = new Set((columns.results ?? []).map((column) => column.name));
+      const existing = new Set((columns.results ?? []).map((column: { name: string }) => column.name));
       if (!existing.has("menu_links")) await db.exec("ALTER TABLE events ADD COLUMN menu_links TEXT NOT NULL DEFAULT '[]';");
       if (!existing.has("meal_type")) await db.exec("ALTER TABLE events ADD COLUMN meal_type TEXT NOT NULL DEFAULT 'dinner';");
       if (!existing.has("invited_guests")) await db.exec("ALTER TABLE events ADD COLUMN invited_guests TEXT NOT NULL DEFAULT '[]';");
       if (!existing.has("restaurant_email")) await db.exec("ALTER TABLE events ADD COLUMN restaurant_email TEXT;");
-    }).then(() => undefined).catch((error) => {
+    }).then(() => undefined).catch((error: unknown) => {
       schemaReady = null;
       throw error;
     });

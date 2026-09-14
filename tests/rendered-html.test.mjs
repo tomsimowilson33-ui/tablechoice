@@ -20,8 +20,12 @@ test("includes the complete TableChoice guest and organiser flows", async () => 
   assert.match(source, /Share reminder/);
   assert.match(source, /Venue CSV/);
   assert.match(source, /Restaurant colour/);
-  assert.match(source, /Version 6\.3/);
+  assert.match(source, /Version 6\.4/);
   assert.match(source, /Return to review/);
+  assert.match(source, /Stop listening/);
+  assert.match(source, /Read menu aloud/);
+  assert.match(source, /You are currently choosing your/);
+  assert.match(source, /matchSpokenMenuItems/);
   assert.match(source, /setStepIndex\(eventCourses\(saved\.event\)\.length\)/);
   assert.match(source, /Personal links, QR codes and progress/);
   assert.doesNotMatch(source, /Demo ready|WILSON26|Wilson Party|Bartons Mill/);
@@ -50,7 +54,7 @@ test("Cloudflare version has portable account security and no Sites-only sign-in
   assert.match(authRoute, /recordAuthAttempt/);
   assert.match(appSource, /guest-order-workspace/);
   assert.match(appSource, /None for this section/);
-  assert.match(appSource, /Version 6\.3/);
+  assert.match(appSource, /Version 6\.4/);
   assert.match(workerConfig, /"name": "tablechoice"/);
   assert.doesNotMatch(`${appSource}\n${authSource}\n${authRoute}`, /signin-with-chatgpt|oai-authenticated-user/);
 });
@@ -85,4 +89,5 @@ test("write routes require a same-origin browser request", async () => {
   assert.match(authRoute, /sameOriginRequest\(request\)/);
   assert.match(await readFile(new URL("../app/api/menu-import/route.ts", import.meta.url), "utf8"), /request\.headers\.get\("origin"\)/);
   assert.match(await readFile(new URL("../app/api/menu-document/route.ts", import.meta.url), "utf8"), /sameOriginRequest\(request\)/);
+  assert.match(await readFile(new URL("../app/api/menu-options/route.ts", import.meta.url), "utf8"), /origin !== requestUrl\.origin/);
 });

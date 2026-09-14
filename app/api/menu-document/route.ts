@@ -1,4 +1,7 @@
 import { ensureDatabase, getRawDb } from "../../../db";
+import type { MenuKind } from "../../../lib/events";
+import { emptyMenuOptions } from "../../../lib/menu";
+import { extractMenuOptionsFromPdf } from "../../../lib/menu-extraction";
 import { fetchPublicMenu, limitedBytes, publicMenuUrl } from "../../../lib/remote-menu";
 import { getAccountUser, sameOriginRequest } from "../../account-auth";
 
@@ -6,6 +9,16 @@ const DOCUMENT_LIMIT = 12 * 1024 * 1024;
 const UPLOAD_LIMIT = 6 * 1024 * 1024;
 const CHUNK_SIZE = 64 * 1024;
 const ALLOWED_UPLOADS = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
+
+function inferredMenuKind(value: string): MenuKind {
+  if (/drink|beverage|wine|cocktail|bar/i.test(value)) return "drinks";
+  if (/dessert|sweet/i.test(value)) return "dessert";
+  if (/breakfast/i.test(value)) return "breakfast";
+  if (/brunch/i.test(value)) return "brunch";
+  if (/lunch/i.test(value)) return "lunch";
+  if (/dinner/i.test(value)) return "dinner";
+  return "food";
+}
 
 function bytesToBase64(bytes: Uint8Array) {
   let binary = "";
@@ -46,7 +59,7 @@ export async function GET(request: Request) {
       const meta = await db.prepare("SELECT file_name AS fileName, content_type AS contentType, byte_size AS byteSize FROM menu_documents WHERE id = ?").bind(documentId).first<{ fileName: string; contentType: string; byteSize: number }>();
       if (!meta) return Response.json({ error: "That uploaded menu is no longer available." }, { status: 404 });
       const result = await db.prepare("SELECT data FROM menu_document_chunks WHERE document_id = ? ORDER BY chunk_index ASC").bind(documentId).all<{ data: string }>();
-      const encoded = result.results.map((row) => row.data).join("");
+      const encoded = result.results.map((row: { data: string }) => row.data).join("");
       const bytes = base64ToBytes(encoded);
       if (bytes.byteLength !== meta.byteSize) return Response.json({ error: "That uploaded menu could not be reconstructed." }, { status: 500 });
       return new Response(bytes, { headers: contentHeaders(meta.contentType, meta.fileName) });
@@ -90,7 +103,11 @@ export async function POST(request: Request) {
       statements.push(db.prepare("INSERT INTO menu_document_chunks (document_id, chunk_index, data) VALUES (?, ?, ?)").bind(documentId, chunkIndex, encoded.slice(offset, offset + CHUNK_SIZE)));
     }
     for (let offset = 0; offset < statements.length; offset += 50) await db.batch(statements.slice(offset, offset + 50));
-    return Response.json({ documentId, documentUrl: `/api/menu-document?id=${encodeURIComponent(documentId)}`, fileName }, { status: 201 });
+    let options = emptyMenuOptions();
+    if (contentType === "application/pdf") {
+      try { options = await extractMenuOptionsFromPdf(bytes, inferredMenuKind(fileName)); } catch { /* Scanned PDFs remain available as the original menu. */ }
+    }
+    return Response.json({ documentId, documentUrl: `/api/menu-document?id=${encodeURIComponent(documentId)}`, fileName, options }, { status: 201 });
   } catch (error) {
     console.error("Menu upload failed", error);
     return Response.json({ error: "The menu file could not be saved. Please try again." }, { status: 500 });

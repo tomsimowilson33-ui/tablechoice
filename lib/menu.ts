@@ -18,7 +18,7 @@ const CATEGORY_ALIASES: Record<MenuCourseKey, string[]> = {
   starters: ["starter", "starters", "appetiser", "appetisers", "appetizer", "appetizers", "small plate", "small plates", "to start", "first course", "entree", "entrees", "entrée", "entrées"],
   mains: ["main", "mains", "main course", "main courses", "large plate", "large plates", "from the grill", "grill", "burgers", "pizza", "pizzas", "pasta", "seafood", "classics"],
   desserts: ["dessert", "desserts", "pudding", "puddings", "sweet", "sweets", "sweet treats", "to finish"],
-  hotDrinks: ["tea & coffee", "tea and coffee", "coffee & tea", "coffee and tea", "hot drink", "hot drinks", "tea", "coffee"],
+  hotDrinks: ["drink", "drinks", "beverage", "beverages", "soft drink", "soft drinks", "non alcoholic", "non-alcoholic", "mocktails", "cocktail", "cocktails", "beer", "beers", "wine", "wines", "spirits", "tea & coffee", "tea and coffee", "coffee & tea", "coffee and tea", "hot drink", "hot drinks", "tea", "coffee"],
 };
 
 const PRICE_AT_END = /(?:\s|^)((?:(?:A|AU|NZ|US)?\$|£|€)\s*\d{1,3}(?:[.,]\d{1,2})?(?:\s*\/\s*(?:(?:A|AU|NZ|US)?\$|£|€)?\s*\d{1,3}(?:[.,]\d{1,2})?)?|\d{1,3}(?:[.,]\d{2})(?:\s*\/\s*\d{1,3}(?:[.,]\d{2}))?|MKT|MP)\s*$/i;
