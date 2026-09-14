@@ -72,6 +72,18 @@ export function sameOriginRequest(request: Request) {
   return Boolean(origin && origin === new URL(request.url).origin);
 }
 
+export function sameSiteReadRequest(request: Request) {
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (fetchSite === "cross-site") return false;
+  const origin = request.headers.get("origin");
+  return !origin || origin === new URL(request.url).origin;
+}
+
+export function requestBodyTooLarge(request: Request, maximumBytes: number) {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  return Number.isFinite(declared) && declared > maximumBytes;
+}
+
 export async function hashPasswordProof(proof: string, salt: string) {
   return hmacSha256(`${PASSWORD_PROOF_VERSION}\n${salt}\n${proof}`);
 }
@@ -139,18 +151,26 @@ export async function rateLimitKey(request: Request, email: string) {
 }
 
 export async function recordAuthAttempt(key: string) {
+  return recordLimitedRequest(key, 10, 15 * 60 * 1000);
+}
+
+export async function recordLimitedRequest(key: string, maximumAttempts: number, windowMs: number) {
   await ensureDatabase();
   const db = getRawDb();
   const now = Date.now();
-  const windowStart = now - 15 * 60 * 1000;
+  const windowStart = now - windowMs;
   const current = await db.prepare("SELECT attempts, window_started_at FROM auth_rate_limits WHERE key = ?").bind(key).first<{ attempts: number; window_started_at: number }>();
   if (!current || Number(current.window_started_at) < windowStart) {
     await db.prepare("INSERT INTO auth_rate_limits (key, attempts, window_started_at) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET attempts = 1, window_started_at = excluded.window_started_at").bind(key, now).run();
     return true;
   }
-  if (Number(current.attempts) >= 10) return false;
+  if (Number(current.attempts) >= maximumAttempts) return false;
   await db.prepare("UPDATE auth_rate_limits SET attempts = attempts + 1 WHERE key = ?").bind(key).run();
   return true;
+}
+
+export async function consumeRequestLimit(request: Request, scope: string, maximumAttempts: number, windowMs: number) {
+  return recordLimitedRequest(await rateLimitKey(request, `request:${scope}`), maximumAttempts, windowMs);
 }
 
 export async function clearAuthAttempts(key: string) {

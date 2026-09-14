@@ -20,7 +20,7 @@ test("includes the complete TableChoice guest and organiser flows", async () => 
   assert.match(source, /Share reminder/);
   assert.match(source, /Venue CSV/);
   assert.match(source, /Restaurant colour/);
-  assert.match(source, /Version 6\.4/);
+  assert.match(source, /Version 6\.5/);
   assert.match(source, /Return to review/);
   assert.match(source, /Stop listening/);
   assert.match(source, /Read menu aloud/);
@@ -54,7 +54,7 @@ test("Cloudflare version has portable account security and no Sites-only sign-in
   assert.match(authRoute, /recordAuthAttempt/);
   assert.match(appSource, /guest-order-workspace/);
   assert.match(appSource, /None for this section/);
-  assert.match(appSource, /Version 6\.4/);
+  assert.match(appSource, /Version 6\.5/);
   assert.match(workerConfig, /"name": "tablechoice"/);
   assert.doesNotMatch(`${appSource}\n${authSource}\n${authRoute}`, /signin-with-chatgpt|oai-authenticated-user/);
 });
@@ -87,7 +87,26 @@ test("write routes require a same-origin browser request", async () => {
   assert.match(eventSource, /sameOriginRequest\(request\)/);
   assert.match(orderSource, /sameOriginRequest\(request\)/);
   assert.match(authRoute, /sameOriginRequest\(request\)/);
-  assert.match(await readFile(new URL("../app/api/menu-import/route.ts", import.meta.url), "utf8"), /request\.headers\.get\("origin"\)/);
+  assert.match(await readFile(new URL("../app/api/menu-import/route.ts", import.meta.url), "utf8"), /sameOriginRequest\(request\)/);
   assert.match(await readFile(new URL("../app/api/menu-document/route.ts", import.meta.url), "utf8"), /sameOriginRequest\(request\)/);
-  assert.match(await readFile(new URL("../app/api/menu-options/route.ts", import.meta.url), "utf8"), /origin !== requestUrl\.origin/);
+  assert.match(await readFile(new URL("../app/api/menu-options/route.ts", import.meta.url), "utf8"), /sameOriginRequest\(request\)/);
+});
+
+test("publishes launch trust pages and enforces the data lifecycle", async () => {
+  const pages = await Promise.all(["privacy", "terms", "pricing", "support", "how-it-works"].map((page) => readFile(new URL(`../app/${page}/page.tsx`, import.meta.url), "utf8")));
+  const lifecycle = await readFile(new URL("../lib/data-lifecycle.ts", import.meta.url), "utf8");
+  const worker = await readFile(new URL("../worker/index.ts", import.meta.url), "utf8");
+  const config = await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+  const accountRoute = await readFile(new URL("../app/api/account/route.ts", import.meta.url), "utf8");
+  const site = await readFile(new URL("../lib/site.ts", import.meta.url), "utf8");
+
+  assert.match(pages.join("\n"), /Privacy policy/);
+  assert.match(pages.join("\n"), /Terms of use/);
+  assert.match(pages.join("\n"), /Free beta/);
+  assert.match(`${pages.join("\n")}\n${site}`, /support@tablechoice\.app/);
+  assert.match(lifecycle, /EVENT_RETENTION_DAYS/);
+  assert.match(worker, /purgeExpiredData/);
+  assert.match(worker, /content-security-policy/);
+  assert.match(config, /17 3 \* \* \*/);
+  assert.match(accountRoute, /deleteEventData/);
 });

@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { ensureDatabase, getRawDb } from "../../../../db";
 import { claimDailyProviderRequest, GOOGLE_PLACES_USAGE_ID } from "../../../../lib/provider-quota";
+import { consumeRequestLimit, sameSiteReadRequest } from "../../../account-auth";
 
 const CACHE_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -19,10 +20,7 @@ function validPublicUrl(value: unknown) {
 }
 
 export async function GET(request: Request) {
-  const fetchSite = request.headers.get("sec-fetch-site");
-  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "same-site") {
-    return Response.json({ error: "That request was blocked. Refresh the page and try again." }, { status: 403 });
-  }
+  if (!sameSiteReadRequest(request)) return Response.json({ error: "That request was blocked. Refresh the page and try again." }, { status: 403 });
   const placeId = new URL(request.url).searchParams.get("placeId")?.trim() ?? "";
   const googleId = placeId.startsWith("google:") ? placeId.slice(7) : "";
   if (!/^[A-Za-z0-9_-]{8,300}$/.test(googleId)) return Response.json({ error: "That restaurant result is invalid." }, { status: 400 });
@@ -31,6 +29,7 @@ export async function GET(request: Request) {
 
   try {
     await ensureDatabase();
+    if (!(await consumeRequestLimit(request, "venue-details", 60, 60 * 60 * 1000))) return Response.json({ error: "Too many restaurant detail requests were made. Wait an hour and try again." }, { status: 429 });
     const db = getRawDb();
     const cacheKey = `google-details:${googleId}`;
     const now = Date.now();

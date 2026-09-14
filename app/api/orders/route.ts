@@ -2,7 +2,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { ensureDatabase, getDb } from "../../../db";
 import { events, orders } from "../../../db/schema";
 import { hashAccessCode, normalizeKey, publicEvent, type MenuCourseKey, type MenuEvent } from "../../../lib/events";
-import { getAccountUser, sameOriginRequest } from "../../account-auth";
+import { clearAuthAttempts, consumeRequestLimit, getAccountUser, rateLimitKey, recordLimitedRequest, requestBodyTooLarge, sameOriginRequest, sameSiteReadRequest } from "../../account-auth";
 import { normalizeChoiceList } from "../../../lib/choices";
 
 async function findEvent(party: string, date: string, eventId = "") {
@@ -25,6 +25,7 @@ function cleanChoice(menu: MenuEvent, course: MenuCourseKey, value: unknown) {
 }
 
 export async function GET(request: Request) {
+  if (!sameSiteReadRequest(request)) return Response.json({ error: "That response request was blocked." }, { status: 403 });
   const url = new URL(request.url);
   const party = url.searchParams.get("party")?.trim() ?? "";
   const date = url.searchParams.get("date")?.trim() ?? "";
@@ -35,8 +36,11 @@ export async function GET(request: Request) {
     if (!found) return Response.json({ error: "Event not found." }, { status: 404 });
     const user = await getAccountUser();
     const isOwner = Boolean(found.row?.organizerUserId && user?.id === found.row.organizerUserId);
+    const codeAttemptKey = await rateLimitKey(request, `organizer-code:${found.row.id}`);
+    if (!isOwner && !(await recordLimitedRequest(codeAttemptKey, 10, 15 * 60 * 1000))) return Response.json({ error: "Too many organiser-code attempts. Wait 15 minutes and try again." }, { status: 429 });
     const validCode = isOwner || (await hashAccessCode(code, found.row.accessSalt)) === found.row.accessHash;
     if (!validCode) return Response.json({ error: "That organiser code isn't correct." }, { status: 403 });
+    if (!isOwner) await clearAuthAttempts(codeAttemptKey);
     const db = getDb();
     const rows = await db.select().from(orders).where(eq(orders.eventId, found.menu.id)).orderBy(asc(orders.guestName));
     return Response.json({ event: found.menu, orders: rows });
@@ -47,6 +51,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   if (!sameOriginRequest(request)) return Response.json({ error: "That request was blocked. Refresh the page and try again." }, { status: 403 });
+  if (requestBodyTooLarge(request, 32 * 1024)) return Response.json({ error: "That meal-choice request is too large." }, { status: 413 });
   try {
     const payload = (await request.json()) as { eventId?: string; guestName?: string; guestEmail?: string; starter?: string; main?: string; dessert?: string; hotDrink?: string; dietaryNotes?: string };
     const guestName = payload.guestName?.trim().slice(0, 80) ?? "";
@@ -62,6 +67,7 @@ export async function POST(request: Request) {
       menu = row ? publicEvent(row) : null;
     }
     if (!menu) return Response.json({ error: "This event is no longer available." }, { status: 404 });
+    if (!(await consumeRequestLimit(request, `guest-order:${menu.id}`, 40, 15 * 60 * 1000))) return Response.json({ error: "Too many responses were sent from this connection. Wait 15 minutes and try again." }, { status: 429 });
     if (responsesClosed(menu)) return Response.json({ error: "The response deadline has passed. Contact the organiser if you need to change your choice." }, { status: 409 });
     const starter = cleanChoice(menu, "starter", payload.starter);
     const main = cleanChoice(menu, "main", payload.main);

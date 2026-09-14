@@ -122,7 +122,8 @@ test("matches spoken choices to official menu wording", async () => {
 });
 
 test("finds a restaurant's linked menu and reads structured website menu data", async () => {
-  const { discoverMenuCandidates, discoverMenuUrls, extractMenuOptionsFromHtml } = await vite.ssrLoadModule("/app/api/menu-import/route.ts");
+  const { discoverMenuCandidates, discoverMenuUrls } = await vite.ssrLoadModule("/lib/menu-discovery.ts");
+  const { extractMenuOptionsFromHtml } = await vite.ssrLoadModule("/lib/menu-extraction.ts");
   const homepage = '<main><a href="/documents/dinner-menu.pdf">Dinner menu</a><a href="/documents/drinks-menu.pdf">Drinks menu</a><a href="/desserts">Dessert menu</a></main>';
   assert.deepEqual(discoverMenuUrls(homepage, "https://restaurant.example/visit").sort(), ["https://restaurant.example/documents/dinner-menu.pdf", "https://restaurant.example/documents/drinks-menu.pdf", "https://restaurant.example/desserts"].sort());
   assert.equal(discoverMenuCandidates(homepage, "https://restaurant.example/visit").find((candidate) => candidate.label === "Drinks menu")?.kind, "drinks");

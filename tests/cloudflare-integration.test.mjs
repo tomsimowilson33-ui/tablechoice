@@ -54,6 +54,8 @@ test("built Worker completes the account, event and guest-order journey on D1", 
     assert.equal(guestPageResponse.ok, true);
     assert.match(guestPage, /TableChoice/);
     assert.match(guestPage, /Find your party/);
+    assert.equal(guestPageResponse.headers.get("x-content-type-options"), "nosniff");
+    assert.match(guestPageResponse.headers.get("content-security-policy") ?? "", /default-src 'self'/);
 
     const email = `organiser-${crypto.randomUUID()}@example.test`;
     const password = "correct-horse-tablechoice";
@@ -121,6 +123,8 @@ test("built Worker completes the account, event and guest-order journey on D1", 
 
     const found = await json(await mf.dispatchFetch(`${origin}/api/events?party=Integration%20Party&date=${eventDate}`));
     assert.equal(found.event.id, created.event.id);
+    assert.deepEqual(found.event.invitedGuests, []);
+    assert.equal(found.event.restaurantEmail, null);
 
     await json(await mf.dispatchFetch(`${origin}/api/orders`, {
       method: "POST",
@@ -142,10 +146,12 @@ test("built Worker completes the account, event and guest-order journey on D1", 
     assert.equal(updated.event.invitedGuests.length, 3);
     assert.equal(updated.event.restaurantEmail, "events@restaurant.example");
 
-    const uploadedMenu = await json(await mf.dispatchFetch(`${origin}/api/menu-document?fileName=test-menu.pdf`, { method: "POST", headers: { origin, cookie, "content-type": "application/pdf" }, body: new TextEncoder().encode("test menu bytes") }));
-    const downloadedMenu = await mf.dispatchFetch(`${origin}${uploadedMenu.documentUrl}`);
+    const pdfBytes = new TextEncoder().encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF");
+    const uploadedMenu = await json(await mf.dispatchFetch(`${origin}/api/menu-document?fileName=test-menu.pdf`, { method: "POST", headers: { origin, cookie, "content-type": "application/pdf" }, body: pdfBytes }));
+    const downloadedMenu = await mf.dispatchFetch(`${origin}${uploadedMenu.documentUrl}`, { headers: { cookie } });
+    assert.equal(downloadedMenu.status, 200, await downloadedMenu.clone().text());
     assert.equal(downloadedMenu.headers.get("content-type"), "application/pdf");
-    assert.equal(await downloadedMenu.text(), "test menu bytes");
+    assert.deepEqual(new Uint8Array(await downloadedMenu.arrayBuffer()), pdfBytes);
 
     const focusedEvent = await json(await mf.dispatchFetch(`${origin}/api/events`, {
       method: "POST",
@@ -155,6 +161,8 @@ test("built Worker completes the account, event and guest-order journey on D1", 
     assert.deepEqual(focusedEvent.event.enabledCourses, ["main", "dessert"]);
     assert.equal(focusedEvent.event.mealType, "lunch");
     assert.equal(focusedEvent.event.menus.length, 1);
+    const guestMenuDownload = await mf.dispatchFetch(`${origin}${uploadedMenu.documentUrl}`);
+    assert.equal(guestMenuDownload.status, 200);
 
     await json(await mf.dispatchFetch(`${origin}/api/orders`, {
       method: "POST",
@@ -170,6 +178,17 @@ test("built Worker completes the account, event and guest-order journey on D1", 
     assert.equal(deleted.deleted, true);
     const deletedLookup = await mf.dispatchFetch(`${origin}/api/events?id=${focusedEvent.event.id}`);
     assert.equal(deletedLookup.status, 404);
+
+    const deletedAccount = await json(await mf.dispatchFetch(`${origin}/api/account`, {
+      method: "DELETE",
+      headers: { "content-type": "application/json", origin, cookie },
+      body: JSON.stringify({ confirmation: "DELETE" }),
+    }));
+    assert.equal(deletedAccount.deleted, true);
+    const currentUser = await json(await mf.dispatchFetch(`${origin}/api/auth`));
+    assert.equal(currentUser.user, null);
+    const accountEventLookup = await mf.dispatchFetch(`${origin}/api/events?id=${created.event.id}`);
+    assert.equal(accountEventLookup.status, 404);
   } finally {
     await mf.dispose();
   }

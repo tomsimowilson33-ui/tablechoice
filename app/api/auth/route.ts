@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { ensureDatabase, getDb } from "../../../db";
 import { PASSWORD_PROOF_ITERATIONS, PASSWORD_PROOF_VERSION } from "../../../lib/password-proof";
 import { users } from "../../../db/schema";
-import { clearAuthAttempts, createSession, endCurrentSession, fakePasswordSalt, getAccountUser, hashPasswordProof, normalizeEmail, rateLimitKey, recordAuthAttempt, sameOriginRequest, validEmail, validPasswordProof, validPasswordSalt, verifyPasswordProof } from "../../account-auth";
+import { clearAuthAttempts, createSession, endCurrentSession, fakePasswordSalt, getAccountUser, hashPasswordProof, normalizeEmail, rateLimitKey, recordAuthAttempt, requestBodyTooLarge, sameOriginRequest, sameSiteReadRequest, validEmail, validPasswordProof, validPasswordSalt, verifyPasswordProof } from "../../account-auth";
 
 type AuthPayload = {
   action?: "login" | "signup";
@@ -14,6 +14,7 @@ type AuthPayload = {
 };
 
 export async function GET(request: Request) {
+  if (!sameSiteReadRequest(request)) return Response.json({ error: "That sign-in request was blocked." }, { status: 403 });
   const email = normalizeEmail(new URL(request.url).searchParams.get("email") ?? "");
   if (!email) return Response.json({ user: await getAccountUser() });
   if (!validEmail(email)) return Response.json({ error: "Enter a valid email address." }, { status: 400 });
@@ -36,6 +37,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   if (!sameOriginRequest(request)) return Response.json({ error: "That sign-in request was blocked. Refresh the page and try again." }, { status: 403 });
+  if (requestBodyTooLarge(request, 16 * 1024)) return Response.json({ error: "That sign-in request is too large." }, { status: 413 });
   try {
     const payload = (await request.json()) as AuthPayload;
     const action = payload.action;

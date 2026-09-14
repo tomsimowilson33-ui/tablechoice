@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { ensureDatabase, getRawDb } from "../../../../db";
 import { normalizeKey } from "../../../../lib/events";
 import { claimDailyProviderRequest, GOOGLE_PLACES_USAGE_ID } from "../../../../lib/provider-quota";
+import { consumeRequestLimit, sameSiteReadRequest } from "../../../account-auth";
 
 const CACHE_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const OSM_PROVIDER_ID = "nominatim";
@@ -195,6 +196,7 @@ async function searchOpenStreetMap(query: string, request: Request, origin: stri
 }
 
 export async function GET(request: Request) {
+  if (!sameSiteReadRequest(request)) return Response.json({ error: "That restaurant search was blocked." }, { status: 403 });
   const url = new URL(request.url);
   const query = url.searchParams.get("q")?.replace(/\s+/g, " ").trim().slice(0, 140) ?? "";
   if (query.length < 3) return Response.json({ error: "Enter a restaurant name and town or postcode." }, { status: 400 });
@@ -203,6 +205,7 @@ export async function GET(request: Request) {
   const baseKey = normalizeKey(query);
   try {
     await ensureDatabase();
+    if (!(await consumeRequestLimit(request, "venue-search", 120, 60 * 60 * 1000))) return Response.json({ error: "Too many restaurant searches were requested. Wait an hour and try again." }, { status: 429 });
     const apiKey = googleApiKey();
     let googleStatus = 0;
     let googleReason = "";

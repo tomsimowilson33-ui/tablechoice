@@ -83,6 +83,10 @@ export function publicEvent(row: { id: string; partyName: string; eventDate: str
   return { id: row.id, partyName: row.partyName, eventDate: row.eventDate, venueName: row.venueName, venueAddress: row.venueAddress ?? null, osmPlaceId: row.osmPlaceId ?? null, menuUrl: menus[0]?.url ?? row.menuUrl, menus, mealType, invitedGuests: parseInvitedGuests(row.invitedGuests), restaurantEmail: row.restaurantEmail ?? null, responseDeadline: row.responseDeadline ?? null, brandColor: row.brandColor ?? "#173f32", logoUrl: row.logoUrl ?? null, starters, mains, desserts, hotDrinks, enabledCourses };
 }
 
+export function guestEvent(row: Parameters<typeof publicEvent>[0]): MenuEvent {
+  return { ...publicEvent(row), invitedGuests: [], restaurantEmail: null };
+}
+
 export function generateSalt() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");

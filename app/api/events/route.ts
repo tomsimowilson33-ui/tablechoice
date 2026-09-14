@@ -1,9 +1,10 @@
 import { and, desc, eq } from "drizzle-orm";
-import { ensureDatabase, getDb } from "../../../db";
-import { events, orders } from "../../../db/schema";
-import { generateSalt, hashAccessCode, MEAL_TYPES, MENU_KINDS, normalizeKey, publicEvent, type EventMenu, type MealType, type MenuCourseKey, type MenuKind } from "../../../lib/events";
+import { ensureDatabase, getDb, getRawDb } from "../../../db";
+import { events } from "../../../db/schema";
+import { generateSalt, guestEvent, hashAccessCode, MEAL_TYPES, MENU_KINDS, normalizeKey, publicEvent, type EventMenu, type MealType, type MenuCourseKey, type MenuKind } from "../../../lib/events";
 import { normalizeMenuItem, type MenuItem } from "../../../lib/menu";
-import { getAccountUser, sameOriginRequest } from "../../account-auth";
+import { getAccountUser, requestBodyTooLarge, sameOriginRequest, sameSiteReadRequest } from "../../account-auth";
+import { deleteEventData } from "../../../lib/data-lifecycle";
 
 type CreateEventPayload = { id?: string; partyName?: string; eventDate?: string; venueName?: string; venueAddress?: string; osmPlaceId?: string; menuUrl?: string; menus?: unknown; mealType?: unknown; invitedGuests?: unknown; restaurantEmail?: string; responseDeadline?: string; brandColor?: string; logoUrl?: string; accessCode?: string; enabledCourses?: unknown; starters?: unknown[]; mains?: unknown[]; desserts?: unknown[]; hotDrinks?: unknown[] };
 
@@ -63,6 +64,7 @@ function cleanRestaurantEmail(value: string | undefined) {
 }
 
 export async function GET(request: Request) {
+  if (!sameSiteReadRequest(request)) return Response.json({ error: "That event request was blocked." }, { status: 403 });
   const url = new URL(request.url);
   const id = url.searchParams.get("id")?.trim() ?? "";
   const mine = url.searchParams.get("mine") === "1";
@@ -86,7 +88,7 @@ export async function GET(request: Request) {
       const db = getDb();
       const [event] = await db.select().from(events).where(eq(events.id, id)).limit(1);
       if (!event) return Response.json({ error: "That event link is no longer available." }, { status: 404 });
-      return Response.json({ event: publicEvent(event) });
+      return Response.json({ event: guestEvent(event) });
     } catch {
       return Response.json({ error: "This event is temporarily unavailable. Please try again." }, { status: 503 });
     }
@@ -97,7 +99,7 @@ export async function GET(request: Request) {
     const db = getDb();
     const [event] = await db.select().from(events).where(and(eq(events.partyKey, normalizeKey(party)), eq(events.eventDate, date))).limit(1);
     if (!event) return Response.json({ error: "We couldn't find that party. Check the name and date with your organiser." }, { status: 404 });
-    return Response.json({ event: publicEvent(event) });
+    return Response.json({ event: guestEvent(event) });
   } catch {
     return Response.json({ error: "Party lookup is temporarily unavailable. Please try again." }, { status: 503 });
   }
@@ -105,6 +107,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   if (!sameOriginRequest(request)) return Response.json({ error: "That request was blocked. Refresh the page and try again." }, { status: 403 });
+  if (requestBodyTooLarge(request, 128 * 1024)) return Response.json({ error: "That event request is too large." }, { status: 413 });
   try {
     const user = await getAccountUser();
     if (!user) return Response.json({ error: "Sign in to create an event." }, { status: 401 });
@@ -152,6 +155,7 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   if (!sameOriginRequest(request)) return Response.json({ error: "That request was blocked. Refresh the page and try again." }, { status: 403 });
+  if (requestBodyTooLarge(request, 128 * 1024)) return Response.json({ error: "That event request is too large." }, { status: 413 });
   try {
     const user = await getAccountUser();
     if (!user) return Response.json({ error: "Sign in to edit an event." }, { status: 401 });
@@ -223,6 +227,7 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   if (!sameOriginRequest(request)) return Response.json({ error: "That request was blocked. Refresh the page and try again." }, { status: 403 });
+  if (requestBodyTooLarge(request, 8 * 1024)) return Response.json({ error: "That deletion request is too large." }, { status: 413 });
   try {
     const user = await getAccountUser();
     if (!user) return Response.json({ error: "Sign in to delete an event." }, { status: 401 });
@@ -232,8 +237,7 @@ export async function DELETE(request: Request) {
     const db = getDb();
     const [existing] = await db.select({ id: events.id }).from(events).where(and(eq(events.id, id), eq(events.organizerUserId, user.id))).limit(1);
     if (!existing) return Response.json({ error: "That event was not found in your account." }, { status: 404 });
-    await db.delete(orders).where(eq(orders.eventId, id));
-    await db.delete(events).where(and(eq(events.id, id), eq(events.organizerUserId, user.id)));
+    await deleteEventData(getRawDb(), id);
     return Response.json({ deleted: true });
   } catch {
     return Response.json({ error: "The event could not be deleted. Please try again." }, { status: 500 });

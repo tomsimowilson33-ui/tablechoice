@@ -2,79 +2,10 @@ import { emptyMenuOptions, menuOptionCount } from "../../../lib/menu";
 import { MENU_KINDS, type EventMenu, type MenuKind } from "../../../lib/events";
 import { extractMenuOptionsFromHtml as extractHtmlOptions, extractMenuOptionsFromPdf, mergeMenuOptions } from "../../../lib/menu-extraction";
 import { fetchPublicMenu, limitedBytes, publicMenuUrl } from "../../../lib/remote-menu";
+import { inferredMenuKind, menuLinks, MENU_LINK } from "../../../lib/menu-discovery";
+import { consumeRequestLimit, getAccountUser, requestBodyTooLarge, sameOriginRequest } from "../../account-auth";
 
 const HTML_LIMIT = 2_000_000;
-const MENU_LINK = /(?:^|[\s/_-])(menus?|food|dining|eat|lunch|dinner|breakfast|brunch|desserts?|sweets?|drinks?|beverages?|wine|cocktails?|bar|high[\s_-]*tea)(?:$|[\s/_.-])/i;
-
-function decodeHtml(text: string) {
-  return text
-    .replace(/&amp;/gi, "&")
-    .replace(/&nbsp;|&#160;/gi, " ")
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&quot;/gi, '"')
-    .replace(/&pound;/gi, "£")
-    .replace(/&euro;/gi, "€")
-    .replace(/&ndash;|&mdash;/gi, "–")
-    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(Number.parseInt(code, 16)))
-    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)));
-}
-
-function inferredMenuKind(label: string, url: URL): MenuKind {
-  const text = `${label} ${url.pathname} ${url.search}`.toLowerCase();
-  if (/\b(?:drinks?|beverages?|wines?|cocktails?|bar)\b/.test(text)) return "drinks";
-  if (/\b(?:desserts?|sweets?)\b/.test(text)) return "dessert";
-  if (/\bbreakfast\b/.test(text)) return "breakfast";
-  if (/\bbrunch\b/.test(text)) return "brunch";
-  if (/\blunch\b/.test(text)) return "lunch";
-  if (/\bdinner\b/.test(text)) return "dinner";
-  return "food";
-}
-
-function menuLabel(label: string, kind: MenuKind) {
-  const cleaned = label.replace(/\s+/g, " ").trim().slice(0, 80);
-  if (cleaned && !/^(?:view|download|our)?\s*menus?$/i.test(cleaned)) return cleaned;
-  const labels: Record<MenuKind, string> = { food: "Food menu", breakfast: "Breakfast menu", brunch: "Brunch menu", lunch: "Lunch menu", dinner: "Dinner menu", dessert: "Dessert menu", drinks: "Drinks menu", other: "Restaurant menu" };
-  return labels[kind];
-}
-
-function locationTokens(value: string) {
-  const afterDash = value.split(/\s[-–—]\s/).pop() ?? value;
-  return afterDash.toLowerCase().match(/[a-z]{4,}/g)?.filter((word) => !["restaurant", "street", "road", "australia", "south", "wales"].includes(word)) ?? [];
-}
-
-function menuLinks(html: string, base: URL, venueHint = "") {
-  const candidates: Array<{ url: URL; score: number; label: string; kind: MenuKind; isMenu: boolean }> = [];
-  const venueTokens = locationTokens(venueHint);
-  for (const match of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
-    const href = decodeHtml(match[1]).trim();
-    const label = decodeHtml(match[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
-    let url: URL;
-    try { url = publicMenuUrl(new URL(href, base)); } catch { continue; }
-    const searchable = `${label} ${url.pathname} ${url.search}`;
-    const isMenu = MENU_LINK.test(searchable);
-    const locationSearchable = `${label} ${url.pathname}`.toLowerCase();
-    const isLocation = !isMenu && venueTokens.some((token) => new RegExp(`(?:^|[^a-z])${token}(?:$|[^a-z])`, "i").test(locationSearchable));
-    if (!isMenu && !isLocation) continue;
-    let score = 1;
-    if (/\bmenu\b/i.test(label)) score += 10;
-    if (/\.pdf(?:$|\?)/i.test(url.toString())) score += 12;
-    if (/\b(?:food|dining|lunch|dinner)\b/i.test(label)) score += 4;
-    if (/\b(?:drinks?|beverages?|wine|cocktails?|desserts?|breakfast|brunch)\b/i.test(searchable)) score += 6;
-    if (isLocation) score += 15;
-    if (url.hostname === base.hostname) score += 3;
-    const kind = inferredMenuKind(label, url);
-    candidates.push({ url, score, label: isMenu ? menuLabel(label, kind) : label || "Selected location", kind, isMenu });
-  }
-  return [...new Map(candidates.sort((a, b) => b.score - a.score).map((item) => [item.url.toString(), item])).values()].slice(0, 8);
-}
-
-export function discoverMenuUrls(html: string, baseUrl: string) {
-  return menuLinks(html, publicMenuUrl(baseUrl)).filter((candidate) => candidate.isMenu).map(({ url }) => url.toString());
-}
-
-export function discoverMenuCandidates(html: string, baseUrl: string, venueHint = "") {
-  return menuLinks(html, publicMenuUrl(baseUrl), venueHint).map(({ url, label, kind, isMenu }) => ({ url: url.toString(), label, kind, isMenu }));
-}
 
 function normalizedMenu(entry: { url: URL; label: string; kind: MenuKind }): EventMenu {
   return { url: entry.url.toString(), label: entry.label, kind: MENU_KINDS.includes(entry.kind) ? entry.kind : "food" };
@@ -89,11 +20,12 @@ function isDocument(url: URL, contentType: string) {
 }
 
 export async function POST(request: Request) {
-  const origin = request.headers.get("origin");
-  if (!origin || origin !== new URL(request.url).origin) {
-    return Response.json({ error: "That request was blocked. Refresh the page and try again." }, { status: 403 });
-  }
+  if (!sameOriginRequest(request)) return Response.json({ error: "That request was blocked. Refresh the page and try again." }, { status: 403 });
+  if (requestBodyTooLarge(request, 16 * 1024)) return Response.json({ error: "That menu request is too large." }, { status: 413 });
   try {
+    const user = await getAccountUser();
+    if (!user) return Response.json({ error: "Sign in before importing a restaurant menu." }, { status: 401 });
+    if (!(await consumeRequestLimit(request, `menu-import:${user.id}`, 20, 60 * 60 * 1000))) return Response.json({ error: "Too many menu imports were requested. Wait an hour and try again." }, { status: 429 });
     const { url: rawUrl, venueHint = "" } = (await request.json()) as { url?: string; venueHint?: string };
     if (!rawUrl) return Response.json({ error: "Paste a restaurant website or menu link first." }, { status: 400 });
 

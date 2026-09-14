@@ -1,4 +1,4 @@
-# TableChoice — Cloudflare version 5.3
+# TableChoice — Cloudflare version 6.5
 
 TableChoice is a group meal pre-order website. Organisers create an event and menu, share a guest link, and download the completed choices as a venue-ready CSV. Guests can find a party by its name and date or use the shared link.
 
@@ -15,6 +15,10 @@ This version runs as a Cloudflare Worker, stores accounts/events/orders in Cloud
 - Shareable guest links plus party-name/date lookup
 - Guest dietary notes and repeat submissions that update the same guest
 - Response deadline, organiser dashboard, event totals and venue CSV export
+- Public landing, how-it-works, pricing, support, privacy and terms pages
+- Self-service event and organiser-account deletion
+- Automatic deletion of events, guest responses and attached uploads 60 days after the meal
+- API rate limits, upload signature checks and production browser security headers
 - Automatic database table setup on the first request
 
 ## First deployment from a phone
@@ -108,10 +112,14 @@ Useful commands:
 - `npm run db:create` — create D1 and insert its binding into Wrangler config
 - `npm run db:generate` — generate a Drizzle migration after schema changes
 
-## Important production notes
+## Launch and data-lifecycle notes
 
 - Keep the GitHub repository private while account code is being developed.
-- The site stores names, optional email addresses, menu choices and dietary notes. Add a privacy notice before promoting it widely.
+- Configure `support@tablechoice.app` to forward to a monitored inbox before promoting the site widely.
+- The privacy notice and terms are published at `/privacy` and `/terms`; review them with a parent/guardian and a qualified Australian professional before accepting payments.
+- TableChoice is currently presented as a free beta. Planned prices on `/pricing` do not collect money and must not be activated until checkout, receipts, cancellation and refund handling are implemented and tested.
+- A daily Cloudflare cron runs at 03:17 UTC. It deletes events, orders and associated uploaded menus after the published 60-day retention period and clears expired operational records.
+- Organisers can delete individual events from the dashboard or permanently delete their account and owned event data from `/account`.
 - Email verification and password-reset emails are not included yet. Organisers should keep their passwords and event access codes safe.
 - Google Places and OpenStreetMap results do not provide a complete structured menu. TableChoice follows the selected restaurant website to find a menu page or file; organisers can also paste the official menu link or upload a PDF/image.
 - Restaurant websites vary, so organisers should review imported item names, descriptions, prices and dietary labels before sharing an event.
