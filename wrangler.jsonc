@@ -7,6 +7,13 @@
   "observability": {
     "enabled": true
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tablechoice-db",
+      "database_id": "ee913995-16b2-4db6-8218-0348ba0b8d34"
+    }
+  ],
   "triggers": {
     "crons": ["17 3 * * *"]
   }
