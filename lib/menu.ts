@@ -21,7 +21,7 @@ const CATEGORY_ALIASES: Record<MenuCourseKey, string[]> = {
   hotDrinks: ["drink", "drinks", "beverage", "beverages", "soft drink", "soft drinks", "non alcoholic", "non-alcoholic", "mocktails", "cocktail", "cocktails", "beer", "beers", "wine", "wines", "spirits", "tea & coffee", "tea and coffee", "coffee & tea", "coffee and tea", "hot drink", "hot drinks", "tea", "coffee"],
 };
 
-const PRICE_AT_END = /(?:\s|^)((?:(?:A|AU|NZ|US)?\$|£|€)\s*\d{1,3}(?:[.,]\d{1,2})?(?:\s*\/\s*(?:(?:A|AU|NZ|US)?\$|£|€)?\s*\d{1,3}(?:[.,]\d{1,2})?)?|\d{1,3}(?:[.,]\d{2})(?:\s*\/\s*\d{1,3}(?:[.,]\d{2}))?|MKT|MP)\s*$/i;
+const PRICE_AT_END = /(?:\s|^)((?:(?:A|AU|NZ|US)?\$|£|€)\s*\d{1,3}(?:[.,]\d{1,2})?(?:\s*\/\s*(?:(?:A|AU|NZ|US)?\$|£|€)?\s*\d{1,3}(?:[.,]\d{1,2})?)?|\d{1,3}(?:[.,]\d{1,2})?(?:\s*\/\s*\d{1,3}(?:[.,]\d{1,2})?)?|MKT|MP)\s*$/i;
 const SKIP_LINE = /^(?:menu|food menu|our menu|download menu|home|book(?: a table)?|contact|privacy|opening hours?|allergens?|allergy information|find us|sign up|subscribe|back to top|prices?|served with|sides?)$/i;
 const DISCLAIMER_LINE = /(?:please (?:ask|inform)|allerg(?:y|ies|en)|may contain|cross.?contamination|discretionary service|subject to availability|menu may change)/i;
 

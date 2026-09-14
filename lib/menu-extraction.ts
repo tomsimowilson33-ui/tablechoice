@@ -112,7 +112,7 @@ function loosePricedItems(text: string) {
   const seen = new Set<string>();
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.normalize("NFKC").replace(/[\uFFFD\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim();
-    if (line.length < 3 || line.length > 180 || !/(?:\$|£|€)\s*\d|\d{1,3}[.,]\d{2}\s*$/.test(line)) continue;
+    if (line.length < 3 || line.length > 180 || !/(?:\$|£|€)\s*\d|\s\d{1,3}(?:[.,]\d{1,2})?\s*$/.test(line)) continue;
     const item = parseMenuEditorLine(line);
     if (!item?.price || item.name.length < 2) continue;
     const identity = menuItemValue(item).toLowerCase();
@@ -129,6 +129,8 @@ function applyMenuKindFallback(options: MenuOptions, text: string, kind: MenuKin
   if (!loose.length) return options;
   if (kind === "drinks" && !options.hotDrinks.length) return mergeMenuOptions(options, { ...emptyMenuOptions(), hotDrinks: loose });
   if (kind === "dessert" && !options.desserts.length) return mergeMenuOptions(options, { ...emptyMenuOptions(), desserts: loose });
+  const foodCount = options.starters.length + options.mains.length + options.desserts.length;
+  if (["food", "breakfast", "brunch", "lunch", "dinner", "other"].includes(kind) && foodCount === 0) return mergeMenuOptions(options, { ...emptyMenuOptions(), mains: loose });
   return options;
 }
 

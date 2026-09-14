@@ -131,6 +131,12 @@ test("finds a restaurant's linked menu and reads structured website menu data", 
   const locationPage = '<a href="/home-1">FRESHWATER</a><a href="/about-1">COLLAROY</a>';
   assert.deepEqual(discoverMenuCandidates(locationPage, "https://restaurant.example/", "Freshie Mex - Collaroy Pittwater Road").map((candidate) => candidate.url), ["https://restaurant.example/about-1"]);
 
+  const noisyPage = '<h2>Dinner Menu</h2><a href="/menus/pre-theatre.pdf">VIEW &gt;</a><h2>Our Story</h2><a href="/story">Read More</a><h2>Bennelong Bar</h2><a href="/book-the-bar">BOOK THE BENNELONG BAR</a><h2>Wine Menu</h2><a href="/downloads/wine-list.pdf" aria-label="Bennelong Wine List">Download</a>';
+  const noisyCandidates = discoverMenuCandidates(noisyPage, "https://restaurant.example/");
+  assert.deepEqual(noisyCandidates.filter((candidate) => candidate.isMenu).map((candidate) => candidate.label).sort(), ["Bennelong Wine List", "Dinner Menu"].sort());
+  assert.equal(noisyCandidates.some((candidate) => candidate.url.endsWith("/story")), false);
+  assert.equal(noisyCandidates.some((candidate) => candidate.url.endsWith("/book-the-bar")), false);
+
   const menuPage = `<script type="application/ld+json">${JSON.stringify({
     "@type": "Menu",
     hasMenuSection: [{
@@ -146,6 +152,11 @@ test("finds a restaurant's linked menu and reads structured website menu data", 
   const options = extractMenuOptionsFromHtml(menuPage);
   assert.deepEqual(options.mains[0], { name: "Garden risotto", description: "Peas, herbs and parmesan (V)", price: "£18.50", dietary: ["Vegetarian"] });
   assert.equal(options.mains.length, 3);
+
+  const plainOptions = extractMenuOptionsFromHtml('<h1>Dinner Menu</h1><h2>Mains</h2><p>Market snapper <span>42</span></p><p>Garden risotto <span>28.5</span></p>', "dinner");
+  assert.deepEqual(plainOptions.mains.map((item) => [item.name, item.price]), [["Market snapper", "42"], ["Garden risotto", "28.5"]]);
+  const { matchSpokenMenuItems } = await vite.ssrLoadModule("/lib/voice-menu.ts");
+  assert.deepEqual(matchSpokenMenuItems("market snapper", plainOptions.mains), ["Market snapper — 42"]);
 });
 
 test("keeps multi-item guest choices separate and excludes None from venue totals", async () => {
