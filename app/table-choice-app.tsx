@@ -250,6 +250,7 @@ function GuestFlow() {
   const [savedEvents, setSavedEvents] = useState<SavedGuestEvent[]>(readSavedGuestEvents);
   const [submitted, setSubmitted] = useState(false);
   const [listeningCourse, setListeningCourse] = useState<MenuCourseKey | null>(null);
+  const [editingFromReview, setEditingFromReview] = useState(false);
 
   useEffect(() => {
     const localEvents = readSavedGuestEvents();
@@ -266,11 +267,16 @@ function GuestFlow() {
         const data = await readJson(fetch(`/api/events?id=${encodeURIComponent(eventId!)}`));
         if (cancelled) return;
         const linked = data.event as MenuEvent;
-        setEvent(linked); setPartyName(linked.partyName); setEventDate(linked.eventDate); setStepIndex(0);
+        setEvent(linked); setPartyName(linked.partyName); setEventDate(linked.eventDate);
         const saved = localEvents.find((item) => item.event.id === linked.id && (!linkedGuestName || item.guestName.toLowerCase() === linkedGuestName.toLowerCase()));
         if (saved) {
           setGuestName(saved.guestName); setGuestEmail(saved.guestEmail); setStarter(saved.starter); setMain(saved.main); setDessert(saved.dessert); setHotDrink(saved.hotDrink); setDietaryNotes(saved.dietaryNotes);
-        } else if (linkedGuestName) setGuestName(linkedGuestName);
+          setStepIndex(eventCourses(linked).length);
+        } else {
+          setStepIndex(0);
+          if (linkedGuestName) setGuestName(linkedGuestName);
+        }
+        setEditingFromReview(false);
       } catch (error) {
         if (!cancelled) setMessage({ type: "error", text: error instanceof Error ? error.message : "That event link is unavailable." });
       } finally {
@@ -288,18 +294,20 @@ function GuestFlow() {
   }
 
   async function openSavedEvent(saved: SavedGuestEvent) {
-    setEvent(saved.event); setPartyName(saved.event.partyName); setEventDate(saved.event.eventDate); setGuestName(saved.guestName); setGuestEmail(saved.guestEmail); setStarter(saved.starter); setMain(saved.main); setDessert(saved.dessert); setHotDrink(saved.hotDrink); setDietaryNotes(saved.dietaryNotes); setStepIndex(0); setSubmitted(false); setMessage(null);
+    setEvent(saved.event); setPartyName(saved.event.partyName); setEventDate(saved.event.eventDate); setGuestName(saved.guestName); setGuestEmail(saved.guestEmail); setStarter(saved.starter); setMain(saved.main); setDessert(saved.dessert); setHotDrink(saved.hotDrink); setDietaryNotes(saved.dietaryNotes); setStepIndex(eventCourses(saved.event).length); setEditingFromReview(false); setSubmitted(false); setMessage(null);
     window.history.replaceState({}, "", `/?event=${encodeURIComponent(saved.event.id)}&guest=${encodeURIComponent(saved.guestName)}`);
     try {
       const data = await readJson(fetch(`/api/events?id=${encodeURIComponent(saved.event.id)}`));
-      setEvent(data.event as MenuEvent);
+      const latestEvent = data.event as MenuEvent;
+      setEvent(latestEvent);
+      setStepIndex(eventCourses(latestEvent).length);
     } catch {
       setMessage({ type: "error", text: "This saved event is no longer available. You can remove it from this device." });
     }
   }
 
   function guestHome() {
-    setEvent(null); setMessage(null); setSubmitted(false); setStepIndex(0);
+    setEvent(null); setMessage(null); setSubmitted(false); setStepIndex(0); setEditingFromReview(false);
     window.history.replaceState({}, "", window.location.pathname);
   }
 
@@ -312,7 +320,7 @@ function GuestFlow() {
     setLoading(true); setMessage(null);
     try {
       const data = await readJson(fetch(`/api/events?party=${encodeURIComponent(partyName)}&date=${encodeURIComponent(eventDate)}`));
-      setEvent(data.event as MenuEvent); setStarter(""); setMain(""); setDessert(""); setHotDrink(""); setStepIndex(0); setSubmitted(false);
+      setEvent(data.event as MenuEvent); setStarter(""); setMain(""); setDessert(""); setHotDrink(""); setStepIndex(0); setEditingFromReview(false); setSubmitted(false);
     } catch (error) {
       setEvent(null); setMessage({ type: "error", text: error instanceof Error ? error.message : "Party not found." });
     } finally { setLoading(false); }
@@ -355,6 +363,20 @@ function GuestFlow() {
     else if (course === "main") setMain(value);
     else if (course === "dessert") setDessert(value);
     else setHotDrink(value);
+  }
+
+  function openCourseStep(index: number, fromReview = false) {
+    setEditingFromReview((current) => current || fromReview || stepIndex === activeCourses.length);
+    setStepIndex(index);
+  }
+
+  function finishCourseStep() {
+    if (editingFromReview) {
+      setEditingFromReview(false);
+      setStepIndex(activeCourses.length);
+      return;
+    }
+    setStepIndex((current) => Math.min(current + 1, activeCourses.length));
   }
 
   function readChoiceAloud(course: MenuCourseKey) {
@@ -409,8 +431,8 @@ function GuestFlow() {
           </div>
           <div className="wizard-progress" aria-label={`Step ${stepIndex + 1} of ${totalSteps}`}><div><span>Step {stepIndex + 1} of {totalSteps}</span><strong>{Math.round(progress)}%</strong></div><span className="wizard-progress-track"><span style={{ width: `${progress}%` }} /></span></div>
           <nav className="course-step-tabs" aria-label="Meal choice sections">
-            {activeCourses.map((course, index) => <button type="button" key={course} className={stepIndex === index ? "active" : hasChoice(courseValue(course)) ? "complete" : ""} onClick={() => setStepIndex(index)}><span>{hasChoice(courseValue(course)) ? <Check size={13} /> : index + 1}</span>{COURSE_DETAILS[course].shortLabel}</button>)}
-            <button type="button" className={stepIndex === activeCourses.length ? "active" : ""} onClick={() => setStepIndex(activeCourses.length)}><span>{activeCourses.length + 1}</span>Review</button>
+            {activeCourses.map((course, index) => <button type="button" key={course} className={stepIndex === index ? "active" : hasChoice(courseValue(course)) ? "complete" : ""} onClick={() => openCourseStep(index)}><span>{hasChoice(courseValue(course)) ? <Check size={13} /> : index + 1}</span>{COURSE_DETAILS[course].shortLabel}</button>)}
+            <button type="button" className={stepIndex === activeCourses.length ? "active" : ""} onClick={() => { setEditingFromReview(false); setStepIndex(activeCourses.length); }}><span>{activeCourses.length + 1}</span>Review</button>
           </nav>
           {currentCourse ? <div className="course-choice-step" key={currentCourse}>
             <p className="eyebrow">{COURSE_DETAILS[currentCourse].label}</p>
@@ -418,10 +440,10 @@ function GuestFlow() {
             <p>Look at the original menu beside this form. Add each item on its own line, or select <strong>None</strong> if you do not want one.</p>
             <div className="field-stack choice-editor"><Label htmlFor={`choice-${currentCourse}`}>Your {COURSE_DETAILS[currentCourse].label.toLowerCase()}</Label><Textarea id={`choice-${currentCourse}`} value={isNoChoice(courseValue(currentCourse)) ? "" : bulletChoiceDraft(courseValue(currentCourse))} onChange={(e) => setCourseValue(currentCourse, bulletChoiceDraft(e.target.value))} placeholder={`- ${COURSE_DETAILS[currentCourse].placeholder}\n- Add another choice on a new line`} rows={5} maxLength={800} /><p className="field-help">Every new line becomes a separate restaurant item. The dash is added automatically.</p><div className="voice-actions"><Button type="button" variant="outline" onClick={() => dictateChoice(currentCourse)} disabled={listeningCourse === currentCourse}><Mic />{listeningCourse === currentCourse ? "Listening…" : "Voice type"}</Button><Button type="button" variant="outline" onClick={() => readChoiceAloud(currentCourse)}><Volume2 />Read aloud</Button></div></div>
             <button type="button" className={`none-choice ${courseValue(currentCourse) === "None" ? "selected" : ""}`} aria-pressed={courseValue(currentCourse) === "None"} onClick={() => setCourseValue(currentCourse, "None")}><CircleSlash2 size={19} /><span><strong>None for this section</strong><small>Select this if you do not want a {COURSE_DETAILS[currentCourse].label.toLowerCase()}.</small></span>{courseValue(currentCourse) === "None" && <Check size={18} />}</button>
-            <div className="wizard-actions">{stepIndex > 0 ? <Button type="button" variant="outline" onClick={() => setStepIndex((current) => current - 1)}><ChevronLeft />Back</Button> : <span />}<Button type="button" className="primary-button" onClick={() => setStepIndex((current) => Math.min(current + 1, activeCourses.length))} disabled={!hasChoice(courseValue(currentCourse))}>Next <ChevronRight /></Button></div>
+            <div className="wizard-actions">{editingFromReview ? <Button type="button" variant="outline" onClick={() => { setEditingFromReview(false); setStepIndex(activeCourses.length); }}><ChevronLeft />Review</Button> : stepIndex > 0 ? <Button type="button" variant="outline" onClick={() => setStepIndex((current) => current - 1)}><ChevronLeft />Back</Button> : <span />}<Button type="button" className="primary-button" onClick={finishCourseStep} disabled={!hasChoice(courseValue(currentCourse))}>{editingFromReview ? "Return to review" : "Next"} <ChevronRight /></Button></div>
           </div> : <div className="course-choice-step review-step">
             <p className="eyebrow">Review</p><h3>Check your meal choices</h3><p>Make sure each item matches the original restaurant menu before saving.</p>
-            <div className="choice-review-list">{activeCourses.map((course, index) => <button type="button" key={course} onClick={() => setStepIndex(index)}><span><small>{COURSE_DETAILS[course].label}</small><strong>{courseValue(course) || "Not entered"}</strong></span><span>Edit</span></button>)}</div>
+            <div className="choice-review-list">{activeCourses.map((course, index) => <button type="button" key={course} onClick={() => openCourseStep(index, true)}><span><small>{COURSE_DETAILS[course].label}</small><strong>{courseValue(course) || "Not entered"}</strong></span><span>Edit</span></button>)}</div>
             <div className="field-stack"><Label htmlFor="dietary">Allergies or dietary requirements</Label><Textarea id="dietary" value={dietaryNotes} onChange={(e) => setDietaryNotes(e.target.value)} placeholder="Tell the venue about allergies or dietary needs. Write ‘None’ if there aren't any." rows={3} /><p className="field-help">The venue should confirm serious allergies directly with each guest.</p></div>
             <StatusMessage message={message} />
             {submitted && <div className="submission-actions"><Button type="button" variant="outline" onClick={guestHome}><Home />Go to guest home</Button><span>You can reopen this event from your saved events to edit and submit again.</span></div>}
@@ -744,5 +766,5 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
 }
 
 export function TableChoiceApp({ organizerUser, defaultTab, today, startInCreate }: { organizerUser: OrganizerUser; defaultTab: "guest" | "organizer"; today: string; startInCreate: boolean }) {
-  return <main className="app-shell"><header className="topbar"><div className="brand-mark"><ChefHat size={21} /></div><span>TableChoice</span><p>Group meal pre-orders, sorted.</p></header><div className="page-grid"><aside className="story-panel"><div className="story-image" role="img" aria-label="An inviting historic pub dining room" /><div className="story-overlay" /><div className="story-copy"><p className="eyebrow light">One link. Every choice.</p><h1>No more chasing everyone’s dinner order.</h1><p>Guests choose for themselves. Organisers get one clean list ready to send to the venue.</p><div className="story-points"><span><Check /> Personal links, QR codes and progress</span><span><Check /> Every restaurant menu stays visible while choosing</span><span><Check /> Venue-ready email, CSV and PDF exports</span></div></div></aside><div className="workspace"><Tabs defaultValue={defaultTab} className="app-tabs"><TabsList className="tab-list"><TabsTrigger value="guest">Choose my meal</TabsTrigger><TabsTrigger value="organizer">I’m the organiser</TabsTrigger></TabsList><TabsContent value="guest"><GuestFlow /></TabsContent><TabsContent value="organizer"><OrganizerFlow organizerUser={organizerUser} today={today} startInCreate={startInCreate} /></TabsContent></Tabs><footer><span>Version 6.2 · Built for group bookings</span><span>Restaurant search uses Google Places when connected, with <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> fallback · Confirm menu details with the venue</span></footer></div></div></main>;
+  return <main className="app-shell"><header className="topbar"><div className="brand-mark"><ChefHat size={21} /></div><span>TableChoice</span><p>Group meal pre-orders, sorted.</p></header><div className="page-grid"><aside className="story-panel"><div className="story-image" role="img" aria-label="An inviting historic pub dining room" /><div className="story-overlay" /><div className="story-copy"><p className="eyebrow light">One link. Every choice.</p><h1>No more chasing everyone’s dinner order.</h1><p>Guests choose for themselves. Organisers get one clean list ready to send to the venue.</p><div className="story-points"><span><Check /> Personal links, QR codes and progress</span><span><Check /> Every restaurant menu stays visible while choosing</span><span><Check /> Venue-ready email, CSV and PDF exports</span></div></div></aside><div className="workspace"><Tabs defaultValue={defaultTab} className="app-tabs"><TabsList className="tab-list"><TabsTrigger value="guest">Choose my meal</TabsTrigger><TabsTrigger value="organizer">I’m the organiser</TabsTrigger></TabsList><TabsContent value="guest"><GuestFlow /></TabsContent><TabsContent value="organizer"><OrganizerFlow organizerUser={organizerUser} today={today} startInCreate={startInCreate} /></TabsContent></Tabs><footer><span>Version 6.3 · Built for group bookings</span><span>Restaurant search uses Google Places when connected, with <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> fallback · Confirm menu details with the venue</span></footer></div></div></main>;
 }
