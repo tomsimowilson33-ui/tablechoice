@@ -2,7 +2,7 @@ import { emptyMenuOptions, menuOptionCount } from "../../../lib/menu";
 import { MENU_KINDS, type EventMenu, type MenuKind } from "../../../lib/events";
 import { extractMenuOptionsFromHtml as extractHtmlOptions, extractMenuOptionsFromPdf, mergeMenuOptions } from "../../../lib/menu-extraction";
 import { fetchPublicMenu, limitedBytes, publicMenuUrl } from "../../../lib/remote-menu";
-import { inferredMenuKind, menuContentSignals, menuLinks, menuPageLabel, MENU_LINK } from "../../../lib/menu-discovery";
+import { inferredMenuKind, isMenuDirectoryPage, menuContentSignals, menuLinks, menuPageLabel, MENU_LINK } from "../../../lib/menu-discovery";
 import { consumeRequestLimit, getAccountUser, requestBodyTooLarge, sameOriginRequest } from "../../account-auth";
 
 const HTML_LIMIT = 2_000_000;
@@ -81,13 +81,18 @@ export async function POST(request: Request) {
       const count = menuOptionCount(pageOptions);
       const signals = menuContentSignals(html);
       const direct = MENU_LINK.test(label + " " + fetched.finalUrl.pathname + " " + fetched.finalUrl.search);
-      const verified = signals.schemaMenu || (count > 0 && (queued.menuSignal || direct || signals.sectionCount > 0)) || (queued.menuSignal && signals.sectionCount > 0 && signals.priceCount > 0);
+      const candidates = menuLinks(html, fetched.finalUrl, venueHint.slice(0, 240));
+      // Menu-directory pages often repeat headings and descriptions for every
+      // downloadable menu. Parsing that navigation as dishes creates bogus voice
+      // choices such as "View" or "Reservations", so prefer the real child menus.
+      const menuDirectory = !signals.schemaMenu && isMenuDirectoryPage(candidates, fetched.finalUrl);
+      const verified = !menuDirectory && (signals.schemaMenu || (count > 0 && (queued.menuSignal || direct || signals.sectionCount > 0)) || (queued.menuSignal && signals.sectionCount > 0 && signals.priceCount > 0));
       if (verified) {
         const menu = normalizedMenu({ url: fetched.finalUrl, label, kind });
         found.set(menu.url, menu);
         options = mergeMenuOptions(options, pageOptions);
       }
-      for (const candidate of menuLinks(html, fetched.finalUrl, venueHint.slice(0, 240))) {
+      for (const candidate of candidates) {
         enqueue({ url: candidate.url, label: candidate.label, kind: candidate.kind, menuSignal: candidate.isMenu });
       }
     }

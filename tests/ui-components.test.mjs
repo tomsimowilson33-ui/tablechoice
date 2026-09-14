@@ -102,10 +102,17 @@ test("removes broken replacement characters from imported menu text", async () =
 });
 
 test("keeps manually entered item descriptions and prices together", async () => {
-  const { parseMenuEditor, menuItemValue } = await vite.ssrLoadModule("/lib/menu.ts");
+  const { parseMenuEditor, menuItemValue, parseMenuText } = await vite.ssrLoadModule("/lib/menu.ts");
   const [item] = parseMenuEditor("Grilled salmon | Lemon butter, greens and potatoes | $34");
   assert.deepEqual(item, { name: "Grilled salmon", description: "Lemon butter, greens and potatoes", price: "$34" });
   assert.equal(menuItemValue(item), "Grilled salmon — $34");
+
+  const imported = parseMenuText("SNACKS\nÀ LA CARTE\nCrispy croquette\nherb mayonnaise\n$14 (two per serve)\nCaviar\ncrème fraîche\n10g-$95\n20g-$190\nMAINS\nRicotta raviolo\nblack garlic\nJerusalem artichoke\n$60\nDESSERTS\nLemon tart\n$18\nSIDES\nGarden salad\n$12");
+  assert.deepEqual(imported.starters[0], { name: "Crispy croquette", description: "herb mayonnaise", price: "$14 (two per serve)" });
+  assert.deepEqual(imported.starters[1], { name: "Caviar", description: "crème fraîche", price: "$95 (10g)" });
+  assert.equal(imported.starters.some((item) => item.name.startsWith("20g")), false);
+  assert.deepEqual(imported.mains[0], { name: "Ricotta raviolo", description: "black garlic Jerusalem artichoke", price: "$60" });
+  assert.deepEqual(imported.desserts, [{ name: "Lemon tart", price: "$18" }]);
 });
 
 test("matches spoken choices to official menu wording", async () => {
@@ -117,12 +124,13 @@ test("matches spoken choices to official menu wording", async () => {
   ];
   assert.deepEqual(matchSpokenMenuItems("Could I have the chicken taco and beef taco please", options), ["Chicken Taco — $8", "Beef Tacos — $9"]);
   assert.deepEqual(matchSpokenMenuItems("fresh lime sodas", options), ["Fresh Lime Soda — $5"]);
+  assert.deepEqual(matchSpokenMenuItems("cheese wine pairing", [{ name: "Cheese wine pairing", price: "$36" }], true), []);
   assert.equal(isAgeRestrictedDrinkChoice("House wine"), true);
   assert.equal(isAgeRestrictedDrinkChoice("Fresh lime soda"), false);
 });
 
 test("finds a restaurant's linked menu and reads structured website menu data", async () => {
-  const { discoverMenuCandidates, discoverMenuUrls } = await vite.ssrLoadModule("/lib/menu-discovery.ts");
+  const { discoverMenuCandidates, discoverMenuUrls, isMenuDirectoryPage, menuLinks } = await vite.ssrLoadModule("/lib/menu-discovery.ts");
   const { extractMenuOptionsFromHtml } = await vite.ssrLoadModule("/lib/menu-extraction.ts");
   const homepage = '<main><a href="/documents/dinner-menu.pdf">Dinner menu</a><a href="/documents/drinks-menu.pdf">Drinks menu</a><a href="/desserts">Dessert menu</a></main>';
   assert.deepEqual(discoverMenuUrls(homepage, "https://restaurant.example/visit").sort(), ["https://restaurant.example/documents/dinner-menu.pdf", "https://restaurant.example/documents/drinks-menu.pdf", "https://restaurant.example/desserts"].sort());
@@ -131,11 +139,16 @@ test("finds a restaurant's linked menu and reads structured website menu data", 
   const locationPage = '<a href="/home-1">FRESHWATER</a><a href="/about-1">COLLAROY</a>';
   assert.deepEqual(discoverMenuCandidates(locationPage, "https://restaurant.example/", "Freshie Mex - Collaroy Pittwater Road").map((candidate) => candidate.url), ["https://restaurant.example/about-1"]);
 
-  const noisyPage = '<h2>Dinner Menu</h2><a href="/menus/pre-theatre.pdf">VIEW &gt;</a><h2>Our Story</h2><a href="/story">Read More</a><h2>Bennelong Bar</h2><a href="/book-the-bar">BOOK THE BENNELONG BAR</a><h2>Wine Menu</h2><a href="/downloads/wine-list.pdf" aria-label="Bennelong Wine List">Download</a>';
+  const noisyPage = '<h2>Dinner Menu</h2><a href="/menus/pre-theatre.pdf">VIEW &gt;</a><h2>Our Story</h2><a href="/story">Read More</a><h2>Bennelong Bar</h2><a href="/book-the-bar">BOOK THE BENNELONG BAR</a><h2>Wine Menu</h2><a href="/downloads/wine-list.pdf" aria-label="Bennelong Wine List">Download</a><a href="/contact/">Reservations</a>';
   const noisyCandidates = discoverMenuCandidates(noisyPage, "https://restaurant.example/");
   assert.deepEqual(noisyCandidates.filter((candidate) => candidate.isMenu).map((candidate) => candidate.label).sort(), ["Bennelong Wine List", "Dinner Menu"].sort());
   assert.equal(noisyCandidates.some((candidate) => candidate.url.endsWith("/story")), false);
   assert.equal(noisyCandidates.some((candidate) => candidate.url.endsWith("/book-the-bar")), false);
+  assert.equal(noisyCandidates.some((candidate) => candidate.url.endsWith("/contact/")), false);
+
+  const directoryPage = '<a href="/menu/">View Menu</a><h2>Choice Menu</h2><a href="/uploads/choice-menu.pdf">VIEW &gt;</a><h2>Drinks Menu</h2><a href="/uploads/drinks-menu.pdf">VIEW &gt;</a>';
+  const directoryUrl = new URL("https://restaurant.example/menu/");
+  assert.equal(isMenuDirectoryPage(menuLinks(directoryPage, directoryUrl), directoryUrl), true);
 
   const menuPage = `<script type="application/ld+json">${JSON.stringify({
     "@type": "Menu",

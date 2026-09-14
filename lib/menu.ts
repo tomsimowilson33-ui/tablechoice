@@ -15,15 +15,17 @@ export type MenuOptions = {
 export type MenuCourseKey = keyof MenuOptions;
 
 const CATEGORY_ALIASES: Record<MenuCourseKey, string[]> = {
-  starters: ["starter", "starters", "appetiser", "appetisers", "appetizer", "appetizers", "small plate", "small plates", "to start", "first course", "entree", "entrees", "entrée", "entrées"],
+  starters: ["starter", "starters", "appetiser", "appetisers", "appetizer", "appetizers", "small plate", "small plates", "snack", "snacks", "to start", "first course", "entree", "entrees", "entrée", "entrées"],
   mains: ["main", "mains", "main course", "main courses", "large plate", "large plates", "from the grill", "grill", "burgers", "pizza", "pizzas", "pasta", "seafood", "classics"],
   desserts: ["dessert", "desserts", "pudding", "puddings", "sweet", "sweets", "sweet treats", "to finish"],
   hotDrinks: ["drink", "drinks", "beverage", "beverages", "soft drink", "soft drinks", "non alcoholic", "non-alcoholic", "mocktails", "cocktail", "cocktails", "beer", "beers", "wine", "wines", "spirits", "tea & coffee", "tea and coffee", "coffee & tea", "coffee and tea", "hot drink", "hot drinks", "tea", "coffee"],
 };
 
-const PRICE_AT_END = /(?:\s|^)((?:(?:A|AU|NZ|US)?\$|£|€)\s*\d{1,3}(?:[.,]\d{1,2})?(?:\s*\/\s*(?:(?:A|AU|NZ|US)?\$|£|€)?\s*\d{1,3}(?:[.,]\d{1,2})?)?|\d{1,3}(?:[.,]\d{1,2})?(?:\s*\/\s*\d{1,3}(?:[.,]\d{1,2})?)?|MKT|MP)\s*$/i;
-const SKIP_LINE = /^(?:menu|food menu|our menu|download menu|home|book(?: a table)?|contact|privacy|opening hours?|allergens?|allergy information|find us|sign up|subscribe|back to top|prices?|served with|sides?)$/i;
-const DISCLAIMER_LINE = /(?:please (?:ask|inform)|allerg(?:y|ies|en)|may contain|cross.?contamination|discretionary service|subject to availability|menu may change)/i;
+const PRICE_AT_END = /(?:\s|^)((?:(?:A|AU|NZ|US)?\$|£|€)\s*\d{1,3}(?:[.,]\d{1,2})?(?:\s*\/\s*(?:(?:A|AU|NZ|US)?\$|£|€)?\s*\d{1,3}(?:[.,]\d{1,2})?)?(?:\s*(?:each|half dozen|one dozen|per person|\([^)]{1,60}\)))?|\d{1,3}(?:[.,]\d{1,2})?(?:\s*\/\s*\d{1,3}(?:[.,]\d{1,2})?)?|MKT|MP)\s*$/i;
+const SKIP_LINE = /^(?:menu|food menu|our menu|download menu|à la carte|a la carte|home|book(?: a table)?|contact|privacy|opening hours?|allergens?|allergy information|find us|sign up|subscribe|back to top|prices?|served with|sides?)$/i;
+const DISCLAIMER_LINE = /(?:please (?:ask|inform|note)|allerg(?:y|ies|en)|may contain|cross.?contamination|discretionary service|subject to availability|menu may change|surcharge|credit,? debit|\bmenu\b.*\bper person\b)/i;
+const IGNORED_SECTION = /^(?:sides?|bread(?: and sides)?|add to your experience|additional cheese course|cheese course|supplements?)$/i;
+const LOCATION_LINE = /(?:,\s*(?:NSW|QLD|VIC|WA|SA|TAS|NT|ACT)\b|\b(?:New South Wales|Queensland|Victoria|Western Australia|South Australia|Tasmania|Australia)\s*$)/i;
 
 function cleanText(value: string, max = 240) {
   return value
@@ -153,18 +155,38 @@ export function parseMenuText(text: string): MenuOptions {
     .map((line) => cleanText(line, 520))
     .filter((line) => line.length >= 2);
 
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
     const nextCourse = courseForHeading(line);
     if (nextCourse) {
       commitPending();
       active = nextCourse;
       continue;
     }
-    if (!active || SKIP_LINE.test(line) || DISCLAIMER_LINE.test(line)) continue;
+    if (IGNORED_SECTION.test(cleanHeading(line))) {
+      commitPending();
+      active = null;
+      continue;
+    }
+    if (!active || SKIP_LINE.test(line) || LOCATION_LINE.test(line)) continue;
+    if (DISCLAIMER_LINE.test(line)) {
+      commitPending();
+      active = null;
+      continue;
+    }
 
-    const priceOnly = line.match(/^((?:(?:A|AU|NZ|US)?\$|£|€)\s*\d{1,3}(?:[.,]\d{1,2})?|\d{1,3}[.,]\d{2}|MKT|MP)$/i);
-    if (priceOnly && pending) {
-      pending.price = cleanText(priceOnly[1], 32);
+    const weightedPrice = line.match(/^(\d+\s*g)\s*[-–]\s*((?:(?:A|AU|NZ|US)?\$|£|€)\s*\d{1,3}(?:[.,]\d{1,2})?)$/i);
+    if (weightedPrice) {
+      if (pending) {
+        pending.price = `${cleanText(weightedPrice[2], 24)} (${cleanText(weightedPrice[1], 16)})`;
+        commitPending();
+      }
+      continue;
+    }
+
+    const standalonePrice = splitPrice(line);
+    if (!standalonePrice.name && standalonePrice.price && pending) {
+      pending.price = standalonePrice.price;
       commitPending();
       continue;
     }
@@ -176,7 +198,12 @@ export function parseMenuText(text: string): MenuOptions {
       continue;
     }
 
-    if (pending && (isDescription(line) || Boolean(pending.price && !pending.description))) {
+    const priceAhead = lines.slice(index + 1, index + 5).some((nextLine) => {
+      if (courseForHeading(nextLine) || IGNORED_SECTION.test(cleanHeading(nextLine))) return false;
+      const nextPrice = splitPrice(nextLine);
+      return (!nextPrice.name && Boolean(nextPrice.price)) || /^\d+\s*g\s*[-–]\s*(?:(?:A|AU|NZ|US)?\$|£|€)/i.test(nextLine);
+    });
+    if (pending && (isDescription(line) || priceAhead || Boolean(pending.price && !pending.description))) {
       pending.description = cleanText(`${pending.description ?? ""} ${line}`, 360);
       const labels = dietaryLabels(`${pending.name} ${pending.description}`);
       if (labels.length) pending.dietary = labels;

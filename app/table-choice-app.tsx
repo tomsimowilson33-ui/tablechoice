@@ -122,7 +122,7 @@ function mergeClientMenuOptions(...values: MenuOptions[]): MenuOptions {
 
 function usableMenuItems(event: MenuEvent, course: MenuCourseKey) {
   const items = event[MENU_COURSE_FIELDS[course]].filter((item) => !/^(?:enabled|none|not required)$/i.test(item.name.trim()));
-  return course === "hotDrink" ? items.filter((item) => !isAgeRestrictedDrinkChoice(`${item.name} ${item.description ?? ""}`)) : items;
+  return items.filter((item) => !isAgeRestrictedDrinkChoice(`${item.name} ${item.description ?? ""}`));
 }
 
 function addDetectedOptions(event: MenuEvent, options: MenuOptions): MenuEvent {
@@ -548,11 +548,11 @@ function GuestFlow() {
           setMessage({ type: "success", text: `None selected for ${COURSE_DETAILS[course].label.toLowerCase()}.` });
           return;
         }
-        if (course === "hotDrink" && isAgeRestrictedDrinkChoice(transcript)) {
-          setMessage({ type: "error", text: "Voice selection is limited to non-alcoholic drink choices. You can choose another listed drink." });
+        if (isAgeRestrictedDrinkChoice(transcript)) {
+          setMessage({ type: "error", text: "Voice selection is limited to choices that are suitable for all ages. Choose another listed option." });
           return;
         }
-        const matched = matchSpokenMenuItems(transcript, usableMenuItems(loaded, course), course === "hotDrink");
+        const matched = matchSpokenMenuItems(transcript, usableMenuItems(loaded, course), true);
         appendCourseValues(course, matched.length ? matched : [transcript]);
         setMessage({ type: "success", text: matched.length ? `${matched.length} menu ${matched.length === 1 ? "choice" : "choices"} added to your ${COURSE_DETAILS[course].label.toLowerCase()}.` : `“${transcript}” was added. Check that it matches the menu wording.` });
       }

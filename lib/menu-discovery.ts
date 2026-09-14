@@ -11,7 +11,6 @@ export type MenuCandidate = {
 
 const GENERIC_LABEL = /^(?:read more|learn more|find out more|discover|explore|details?|view|view more|download|open|click here|menus?|our menus?|restaurant menu|food|dining)$/i;
 const NON_MENU_ACTION = /\b(?:book(?:ing)?|reserve|reservation|contact|about|careers?|jobs?|gift cards?|functions?|events?|private dining|weddings?|news|press|subscribe|sign up|order online)\b/i;
-const TRUSTED_CONTEXT = /\b(?:menus?|wine list|cocktail list|beverage list|drinks list|dessert list)\b/i;
 export const MENU_LINK = /(?:^|[\s/_-])(?:menus?|breakfast(?:[\s_-]*menu)?|brunch(?:[\s_-]*menu)?|lunch(?:[\s_-]*menu)?|dinner(?:[\s_-]*menu)?|desserts?(?:[\s_-]*menu)?|sweets?(?:[\s_-]*menu)?|drinks?(?:[\s_-]*menu)?|beverages?(?:[\s_-]*menu)?|wine[\s_-]*(?:menus?|lists?)|cocktail[\s_-]*(?:menus?|lists?)|high[\s_-]*tea(?:[\s_-]*menu)?|tasting[\s_-]*menu|set[\s_-]*menu|prix[\s_-]*fixe|pre[\s_-]*theatre|a[\s_-]*la[\s_-]*carte|food[\s_-]*menu|dining[\s_-]*menu|bar[\s_-]*menu)(?:$|[\s/_.-])/i;
 
 function decodeHtml(text: string) {
@@ -121,7 +120,10 @@ export function menuLinks(html: string, base: URL, venueHint = "") {
     const explicitUrl = MENU_LINK.test(url.pathname + " " + url.search);
     const explicitContext = MENU_LINK.test(context);
     const rejected = NON_MENU_ACTION.test(visible + " " + aria + " " + title + " " + url.pathname);
-    const isMenu = MENU_LINK.test(evidence) && (!rejected || explicitAnchor || explicitUrl || TRUSTED_CONTEXT.test(context));
+    // A nearby menu heading is useful for generic actions such as "View", but it
+    // must never turn an explicit non-menu action (for example Reservations or
+    // Contact) into a menu. Those links need menu evidence in their own label or URL.
+    const isMenu = MENU_LINK.test(evidence) && (!rejected || explicitAnchor || explicitUrl);
     const locationText = (visible + " " + aria + " " + title + " " + context + " " + url.pathname).toLowerCase();
     const isLocation = !isMenu && venueTokens.some((token) => new RegExp("(?:^|[^a-z])" + token + "(?:$|[^a-z])", "i").test(locationText));
     if (!isMenu && !isLocation) continue;
@@ -146,6 +148,11 @@ export function menuLinks(html: string, base: URL, venueHint = "") {
     if (!previous || item.score > previous.score) unique.set(item.url.toString(), item);
   }
   return [...unique.values()].slice(0, 24);
+}
+
+export function isMenuDirectoryPage(candidates: MenuCandidate[], currentUrl: URL) {
+  const current = publicMenuUrl(currentUrl).toString();
+  return candidates.filter((candidate) => candidate.isMenu && candidate.url.toString() !== current).length >= 2;
 }
 
 export function discoverMenuUrls(html: string, baseUrl: string) {
