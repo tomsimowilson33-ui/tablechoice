@@ -179,3 +179,14 @@ test("keeps multi-item guest choices separate and excludes None from venue total
   assert.deepEqual(splitChoiceItems("None"), []);
   assert.equal(choiceTotal("- Soup $12\n- Bread $4"), 16);
 });
+
+test("uses a full-width workspace only while a guest is choosing a meal", async () => {
+  const appSource = await readFile(new URL("../app/table-choice-app.tsx", import.meta.url), "utf8");
+  const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+
+  assert.match(appSource, /const mealFocus = activeTab === "guest" && guestMealActive/);
+  assert.match(appSource, /!mealFocus && <aside className="story-panel">/);
+  assert.match(appSource, /<GuestFlow onMealFlowChange=\{setGuestMealActive\}/);
+  assert.match(css, /\.page-grid\.meal-focus \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+  assert.match(css, /\.page-grid\.meal-focus \.app-tabs \{ max-width: 1480px; \}/);
+});

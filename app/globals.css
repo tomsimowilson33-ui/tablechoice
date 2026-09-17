@@ -28,6 +28,11 @@ button, input, textarea, select { font: inherit; }
 .topbar p { margin: 0 0 0 auto; color: #738079; font-size: .88rem; font-weight: 500; }
 .brand-mark { width: 36px; height: 36px; display: grid; place-items: center; background: #173f32; color: white; border-radius: 11px; }
 .page-grid { min-height: calc(100vh - 68px); display: grid; grid-template-columns: minmax(300px, .8fr) minmax(600px, 1.35fr); }
+.page-grid.meal-focus { grid-template-columns: minmax(0, 1fr); }
+.page-grid.meal-focus .workspace { padding-inline: clamp(18px, 3vw, 52px); }
+.page-grid.meal-focus .app-tabs { max-width: 1480px; }
+.page-grid.meal-focus .order-panel { padding: clamp(22px, 2.6vw, 38px); }
+.page-grid.meal-focus .guest-order-workspace { grid-template-columns: minmax(480px, 1.25fr) minmax(390px, .75fr); gap: clamp(18px, 2vw, 30px); }
 .story-panel { position: sticky; top: 0; min-height: calc(100vh - 68px); overflow: hidden; background: #173f32; color: white; }
 .story-image { position: absolute; inset: 0; background-image: url('/restaurant-table.png'), linear-gradient(145deg,#173f32,#486e5b); background-size: cover; background-position: center; transform: scale(1.01); }
 .story-overlay { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(10,29,23,.12) 0%, rgba(9,28,21,.42) 42%, rgba(7,25,19,.94) 100%); }
@@ -415,6 +420,7 @@ footer a { color: #60736a; text-decoration: underline; text-underline-offset: 2p
   .organizer-lookup { grid-template-columns: 1fr 1fr; }
   .organizer-lookup .primary-button { align-self: end; }
   .guest-order-workspace { grid-template-columns: 1fr; }
+  .page-grid.meal-focus .guest-order-workspace { grid-template-columns: 1fr; }
   .menu-viewer-card { position: static; }
   .menu-viewer-card iframe { height: 560px; }
   .home-how-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }

@@ -282,7 +282,7 @@ function readSavedGuestEvents() {
   }
 }
 
-function GuestFlow() {
+function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) => void }) {
   const [partyName, setPartyName] = useState("");
   const [eventDate, setEventDate] = useState("");
   const [event, setEvent] = useState<MenuEvent | null>(null);
@@ -300,6 +300,12 @@ function GuestFlow() {
   const [submitted, setSubmitted] = useState(false);
   const [listeningCourse, setListeningCourse] = useState<MenuCourseKey | null>(null);
   const [speakingCourse, setSpeakingCourse] = useState<MenuCourseKey | null>(null);
+
+  useEffect(() => {
+    onMealFlowChange(Boolean(event));
+  }, [event, onMealFlowChange]);
+
+  useEffect(() => () => onMealFlowChange(false), [onMealFlowChange]);
   const [detectingMenuOptions, setDetectingMenuOptions] = useState(false);
   const [editingFromReview, setEditingFromReview] = useState(false);
   const recognitionRef = useRef<RecognitionLike | null>(null);
@@ -941,16 +947,20 @@ function OrganizerFlow({ organizerUser, today, startInCreate }: { organizerUser:
 }
 
 export function TableChoiceApp({ organizerUser, defaultTab, today, startInCreate, showPublicIntro }: { organizerUser: OrganizerUser; defaultTab: "guest" | "organizer"; today: string; startInCreate: boolean; showPublicIntro: boolean }) {
+  const [activeTab, setActiveTab] = useState<"guest" | "organizer">(defaultTab);
+  const [guestMealActive, setGuestMealActive] = useState(false);
+  const mealFocus = activeTab === "guest" && guestMealActive;
+
   return <main className="app-shell">
     <header className="topbar">
       <a className="app-brand" href="/"><div className="brand-mark"><ChefHat size={21} /></div><span>TableChoice</span><p>Group meal pre-orders, sorted.</p></a>
       <nav aria-label="Main navigation"><a href="/how-it-works">How it works</a><a href="/pricing">Pricing</a><a href="/support">Support</a></nav>
     </header>
-    <div className="page-grid">
-      <aside className="story-panel"><div className="story-image" role="img" aria-label="An inviting historic pub dining room" /><div className="story-overlay" /><div className="story-copy"><p className="eyebrow light">One link. Every choice.</p><h1>No more chasing everyone’s dinner order.</h1><p>Guests choose for themselves. Organisers get one clean list ready to send to the venue.</p><div className="story-points"><span><Check /> Personal links, QR codes and progress</span><span><Check /> Every restaurant menu stays visible while choosing</span><span><Check /> Venue-ready email, CSV and PDF exports</span></div></div></aside>
+    <div className={`page-grid${mealFocus ? " meal-focus" : ""}`}>
+      {!mealFocus && <aside className="story-panel"><div className="story-image" role="img" aria-label="An inviting historic pub dining room" /><div className="story-overlay" /><div className="story-copy"><p className="eyebrow light">One link. Every choice.</p><h1>No more chasing everyone’s dinner order.</h1><p>Guests choose for themselves. Organisers get one clean list ready to send to the venue.</p><div className="story-points"><span><Check /> Personal links, QR codes and progress</span><span><Check /> Every restaurant menu stays visible while choosing</span><span><Check /> Venue-ready email, CSV and PDF exports</span></div></div></aside>}
       <div className="workspace" id="tablechoice-app">
         {showPublicIntro && <section className="home-intro"><p className="eyebrow">Plan once. Everyone orders themselves.</p><h2>Turn a restaurant menu into one organised group order.</h2><p>Attach the menus, share one link and let every guest enter their own choices. No guest account and no card required during the beta.</p><div><a className="home-intro-primary" href="/?view=organizer&create=1"><Plus size={17} />Create a free event</a><a href="/how-it-works">See how it works <ChevronRight size={16} /></a></div></section>}
-        <Tabs defaultValue={defaultTab} className="app-tabs"><TabsList className="tab-list"><TabsTrigger value="guest">Choose my meal</TabsTrigger><TabsTrigger value="organizer">I’m the organiser</TabsTrigger></TabsList><TabsContent value="guest"><GuestFlow /></TabsContent><TabsContent value="organizer"><OrganizerFlow organizerUser={organizerUser} today={today} startInCreate={startInCreate} /></TabsContent></Tabs>
+        <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "guest" | "organizer")} className="app-tabs"><TabsList className="tab-list"><TabsTrigger value="guest">Choose my meal</TabsTrigger><TabsTrigger value="organizer">I’m the organiser</TabsTrigger></TabsList><TabsContent value="guest"><GuestFlow onMealFlowChange={setGuestMealActive} /></TabsContent><TabsContent value="organizer"><OrganizerFlow organizerUser={organizerUser} today={today} startInCreate={startInCreate} /></TabsContent></Tabs>
         {showPublicIntro && <section className="home-how"><div><p className="eyebrow">How it works</p><h2>From menu to venue in four clear steps</h2></div><div className="home-how-grid"><article><span>1</span><strong>Choose the restaurant</strong><p>Find the venue and attach its website, PDFs or image menus.</p></article><article><span>2</span><strong>Share the event</strong><p>Send one link, personal links or a QR code to the group.</p></article><article><span>3</span><strong>Collect every choice</strong><p>Guests review the real menus and save each required course.</p></article><article><span>4</span><strong>Send one clean list</strong><p>Email, print or export the completed order for the venue.</p></article></div></section>}
         <footer><div><span>Version 6.5 · Built for group bookings</span><span>Restaurant search uses Google Places when connected, with <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> fallback · Confirm menu details with the venue</span></div><nav aria-label="Legal and support"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/pricing">Pricing & refunds</a><a href="/support">Support</a></nav></footer>
       </div>
