@@ -301,6 +301,7 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
   const [message, setMessage] = useState<Message>(null);
   const [savedEvents, setSavedEvents] = useState<SavedGuestEvent[]>(readSavedGuestEvents);
   const [submitted, setSubmitted] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(true);
   const [listeningCourse, setListeningCourse] = useState<MenuCourseKey | null>(null);
   const [speakingCourse, setSpeakingCourse] = useState<MenuCourseKey | null>(null);
   const [voiceFeedback, setVoiceFeedback] = useState<Message>(null);
@@ -348,8 +349,10 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
         if (saved) {
           setGuestName(saved.guestName); setGuestEmail(saved.guestEmail); setStarter(saved.starter); setMain(saved.main); setDessert(saved.dessert); setHotDrink(saved.hotDrink); setDietaryNotes(saved.dietaryNotes);
           setStepIndex(eventCourses(linked).length);
+          setHasUnsavedChanges(false); setSubmitted(true); setMessage({ type: "success", text: "Your choices are saved. Edit any answer if you need to make a change." });
         } else {
           setStepIndex(0);
+          setHasUnsavedChanges(true); setSubmitted(false);
           if (linkedGuestName) setGuestName(linkedGuestName);
         }
         setEditingFromReview(false);
@@ -394,7 +397,7 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
   }
 
   async function openSavedEvent(saved: SavedGuestEvent) {
-    setEvent(saved.event); setPartyName(saved.event.partyName); setEventDate(saved.event.eventDate); setGuestName(saved.guestName); setGuestEmail(saved.guestEmail); setStarter(saved.starter); setMain(saved.main); setDessert(saved.dessert); setHotDrink(saved.hotDrink); setDietaryNotes(saved.dietaryNotes); setStepIndex(eventCourses(saved.event).length); setEditingFromReview(false); setSubmitted(false); setMessage(null);
+    setEvent(saved.event); setPartyName(saved.event.partyName); setEventDate(saved.event.eventDate); setGuestName(saved.guestName); setGuestEmail(saved.guestEmail); setStarter(saved.starter); setMain(saved.main); setDessert(saved.dessert); setHotDrink(saved.hotDrink); setDietaryNotes(saved.dietaryNotes); setStepIndex(eventCourses(saved.event).length); setEditingFromReview(false); setSubmitted(true); setHasUnsavedChanges(false); setMessage({ type: "success", text: "Your choices are saved. Edit any answer if you need to make a change." });
     window.history.replaceState({}, "", `/?event=${encodeURIComponent(saved.event.id)}&guest=${encodeURIComponent(saved.guestName)}`);
     try {
       const data = await readJson(fetch(`/api/events?id=${encodeURIComponent(saved.event.id)}`));
@@ -408,7 +411,7 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
 
   function guestHome() {
     resetVoiceAssistant();
-    setEvent(null); setMessage(null); setSubmitted(false); setStepIndex(0); setEditingFromReview(false);
+    setEvent(null); setMessage(null); setSubmitted(false); setHasUnsavedChanges(true); setStepIndex(0); setEditingFromReview(false);
     window.history.replaceState({}, "", window.location.pathname);
   }
 
@@ -421,7 +424,7 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
     setLoading(true); setMessage(null);
     try {
       const data = await readJson(fetch(`/api/events?party=${encodeURIComponent(partyName)}&date=${encodeURIComponent(eventDate)}`));
-      setEvent(data.event as MenuEvent); setStarter(""); setMain(""); setDessert(""); setHotDrink(""); setStepIndex(0); setEditingFromReview(false); setSubmitted(false);
+      setEvent(data.event as MenuEvent); setStarter(""); setMain(""); setDessert(""); setHotDrink(""); setStepIndex(0); setEditingFromReview(false); setSubmitted(false); setHasUnsavedChanges(true);
     } catch (error) {
       setEvent(null); setMessage({ type: "error", text: error instanceof Error ? error.message : "Party not found." });
     } finally { setLoading(false); }
@@ -436,6 +439,7 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
       const saved: SavedGuestEvent = { event, guestName: guestName.trim(), guestEmail: guestEmail.trim(), starter, main, dessert, hotDrink, dietaryNotes, savedAt: Date.now() };
       saveLocalEvents([saved, ...savedEvents.filter((item) => item.event.id !== event.id || item.guestName.toLowerCase() !== saved.guestName.toLowerCase())]);
       setSubmitted(true);
+      setHasUnsavedChanges(false);
       setMessage({ type: "success", text: "Your choices are saved. This event is now kept on this device so you can return and edit them." });
     } catch (error) {
       setMessage({ type: "error", text: error instanceof Error ? error.message : "Could not save choices." });
@@ -459,7 +463,14 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
     return hotDrink;
   }
 
+  function markGuestDraftChanged() {
+    setHasUnsavedChanges(true);
+    setSubmitted(false);
+    setMessage((current) => current?.type === "success" ? null : current);
+  }
+
   function setCourseValue(course: MenuCourseKey, value: string) {
+    markGuestDraftChanged();
     if (course === "starter") setStarter(value);
     else if (course === "main") setMain(value);
     else if (course === "dessert") setDessert(value);
@@ -467,6 +478,7 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
   }
 
   function appendCourseValues(course: MenuCourseKey, values: string[]) {
+    markGuestDraftChanged();
     const append = (current: string) => {
       const existing = isNoChoice(current) ? [] : splitChoiceItems(current);
       const unique = [...new Map([...existing, ...values].map((item) => [item.toLowerCase(), item])).values()];
@@ -678,8 +690,8 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
         <MenuViewer key={`${event.id}-${currentCourse ?? "review"}`} event={event} currentCourse={currentCourse} />
         <form className="choice-wizard" onSubmit={submitChoice}>
           <div className="guest-identity-grid">
-            <div className="field-stack"><Label htmlFor="guest-name">Your full name</Label><Input id="guest-name" value={guestName} onChange={(e) => setGuestName(e.target.value)} placeholder="Enter your name" autoComplete="name" required /></div>
-            <div className="field-stack"><Label htmlFor="guest-email">Email <span>— optional</span></Label><Input id="guest-email" type="email" value={guestEmail} onChange={(e) => setGuestEmail(e.target.value)} placeholder="For an organiser reminder only" autoComplete="email" /><p className="field-help">Only the organiser can see it.</p></div>
+            <div className="field-stack"><Label htmlFor="guest-name">Your full name</Label><Input id="guest-name" value={guestName} onChange={(e) => { markGuestDraftChanged(); setGuestName(e.target.value); }} placeholder="Enter your name" autoComplete="name" required /></div>
+            <div className="field-stack"><Label htmlFor="guest-email">Email <span>— optional</span></Label><Input id="guest-email" type="email" value={guestEmail} onChange={(e) => { markGuestDraftChanged(); setGuestEmail(e.target.value); }} placeholder="For an organiser reminder only" autoComplete="email" /><p className="field-help">Only the organiser can see it.</p></div>
           </div>
           <div className="wizard-progress" aria-label={`Step ${stepIndex + 1} of ${totalSteps}`}><div><span>Step {stepIndex + 1} of {totalSteps}</span><strong>{Math.round(progress)}%</strong></div><span className="wizard-progress-track"><span style={{ width: `${progress}%` }} /></span></div>
           <nav className="course-step-tabs" aria-label="Meal choice sections">
@@ -696,10 +708,10 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
           </div> : <div className="course-choice-step review-step">
             <p className="eyebrow">Review</p><h3>Check your meal choices</h3><p>Make sure each item matches the original restaurant menu before saving.</p>
             <div className="choice-review-list">{activeCourses.map((course, index) => <button type="button" key={course} onClick={() => openCourseStep(index, true)}><span><small>{COURSE_DETAILS[course].label}</small><strong>{courseValue(course) || "Not entered"}</strong></span><span>Edit</span></button>)}</div>
-            <div className="field-stack"><Label htmlFor="dietary">Allergies or dietary requirements</Label><Textarea id="dietary" value={dietaryNotes} onChange={(e) => setDietaryNotes(e.target.value)} placeholder="Tell the venue about allergies or dietary needs. Write ‘None’ if there aren't any." rows={3} /><p className="field-help">The venue should confirm serious allergies directly with each guest.</p></div>
+            <div className="field-stack"><Label htmlFor="dietary">Allergies or dietary requirements</Label><Textarea id="dietary" value={dietaryNotes} onChange={(e) => { markGuestDraftChanged(); setDietaryNotes(e.target.value); }} placeholder="Tell the venue about allergies or dietary needs. Write ‘None’ if there aren't any." rows={3} /><p className="field-help">The venue should confirm serious allergies directly with each guest.</p></div>
             <StatusMessage message={message} />
             {submitted && <div className="submission-actions"><Button type="button" variant="outline" onClick={guestHome}><Home />Go to guest home</Button><span>You can reopen this event from your saved events to edit and submit again.</span></div>}
-            <div className="wizard-actions"><Button type="button" variant="outline" onClick={() => openCourseStep(Math.max(0, activeCourses.length - 1), true)}><ChevronLeft />Back</Button><Button className="primary-button" type="submit" disabled={closed || loading || !guestName.trim() || !allChoicesComplete}>{loading ? <LoaderCircle className="spin" /> : <ClipboardCheck />}Save all choices</Button></div>
+            <div className="wizard-actions"><Button type="button" variant="outline" onClick={() => openCourseStep(Math.max(0, activeCourses.length - 1), true)}><ChevronLeft />Back</Button>{hasUnsavedChanges && <Button className="primary-button" type="submit" disabled={closed || loading || !guestName.trim() || !allChoicesComplete}>{loading ? <LoaderCircle className="spin" /> : <ClipboardCheck />}Save all choices</Button>}</div>
           </div>}
         </form>
       </div>

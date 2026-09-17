@@ -204,3 +204,12 @@ test("uses a full-width workspace only while a guest is choosing a meal", async 
   assert.match(css, /\.page-grid\.meal-focus \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   assert.match(css, /\.page-grid\.meal-focus \.app-tabs \{ max-width: 1480px; \}/);
 });
+
+test("hides the guest save action until a saved meal is edited", async () => {
+  const appSource = await readFile(new URL("../app/table-choice-app.tsx", import.meta.url), "utf8");
+
+  assert.match(appSource, /const \[hasUnsavedChanges, setHasUnsavedChanges\] = useState\(true\)/);
+  assert.match(appSource, /setSubmitted\(true\);\s*setHasUnsavedChanges\(false\)/);
+  assert.match(appSource, /function markGuestDraftChanged\(\) \{\s*setHasUnsavedChanges\(true\);\s*setSubmitted\(false\)/);
+  assert.match(appSource, /\{hasUnsavedChanges && <Button className="primary-button" type="submit"/);
+});
