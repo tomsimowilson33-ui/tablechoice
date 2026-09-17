@@ -303,6 +303,19 @@ h2, h3, p { overflow-wrap: anywhere; }
 .voice-actions .listening { border-color: #b42318; background: #fff1f0; color: #8f1d16; }
 .voice-listening-status { display: flex; align-items: center; gap: .55rem; margin: .2rem 0 0; color: var(--event-brand, #173f32); font-size: .88rem; }
 .voice-listening-status > span { width: .65rem; height: .65rem; flex: 0 0 auto; border-radius: 999px; background: #d92d20; box-shadow: 0 0 0 0 rgba(217, 45, 32, .35); animation: voice-listening-pulse 1.4s infinite; }
+.voice-reading-status { display: flex; align-items: center; gap: .45rem; margin: .25rem 0 0; padding: .65rem .75rem; border-radius: 9px; background: color-mix(in srgb, var(--event-brand, #173f32) 8%, white); color: var(--event-brand, #173f32); font-size: .82rem; }
+.voice-reading-status svg { flex: 0 0 auto; }
+.voice-match-panel { display: grid; gap: 8px; margin-top: 3px; padding: 13px; border: 1px solid color-mix(in srgb, var(--event-brand, #173f32) 24%, white); border-radius: 12px; background: color-mix(in srgb, var(--event-brand, #173f32) 5%, white); }
+.voice-match-panel > div strong, .voice-match-panel > div span { display: block; }
+.voice-match-panel > div strong { color: #243a31; font-size: .88rem; }
+.voice-match-panel > div span { margin-top: 3px; color: #6e7a74; font-size: .76rem; }
+.voice-match-panel > button:not(.voice-match-cancel) { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 11px; border: 1px solid #d5dfd9; border-radius: 9px; background: white; color: #253a31; text-align: left; cursor: pointer; }
+.voice-match-panel > button:not(.voice-match-cancel):hover { border-color: var(--event-brand, #173f32); background: color-mix(in srgb, var(--event-brand, #173f32) 5%, white); }
+.voice-match-panel button span { min-width: 0; }
+.voice-match-panel button strong, .voice-match-panel button small { display: block; }
+.voice-match-panel button small { margin-top: 2px; color: #748078; font-size: .72rem; line-height: 1.35; }
+.voice-match-panel button em { flex: 0 0 auto; color: var(--event-brand, #173f32); font-size: .78rem; font-style: normal; font-weight: 800; }
+.voice-match-cancel { justify-self: start; padding: 5px 2px; border: 0; background: transparent; color: #68756f; font-size: .76rem; font-weight: 750; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 @keyframes voice-listening-pulse { 70% { box-shadow: 0 0 0 .45rem rgba(217, 45, 32, 0); } 100% { box-shadow: 0 0 0 0 rgba(217, 45, 32, 0); } }
 .submission-actions { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 12px; border: 1px solid #cfe0d6; border-radius: 11px; background: #f0f7f3; }
 .submission-actions span { color: #627169; font-size: .75rem; line-height: 1.4; }

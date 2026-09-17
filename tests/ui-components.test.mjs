@@ -116,17 +116,31 @@ test("keeps manually entered item descriptions and prices together", async () =>
 });
 
 test("matches spoken choices to official menu wording", async () => {
-  const { isAgeRestrictedDrinkChoice, matchSpokenMenuItems } = await vite.ssrLoadModule("/lib/voice-menu.ts");
+  const { isAgeRestrictedDrinkChoice, matchSpokenMenuItems, resolveSpeechAlternatives, resolveSpokenMenuChoice } = await vite.ssrLoadModule("/lib/voice-menu.ts");
   const options = [
     { name: "Chicken Taco", price: "$8" },
     { name: "Beef Tacos", price: "$9" },
     { name: "Fresh Lime Soda", price: "$5" },
+    { name: "Crispy Calamari", description: "Lemon and herbs", price: "$14" },
   ];
   assert.deepEqual(matchSpokenMenuItems("Could I have the chicken taco and beef taco please", options), ["Chicken Taco — $8", "Beef Tacos — $9"]);
   assert.deepEqual(matchSpokenMenuItems("fresh lime sodas", options), ["Fresh Lime Soda — $5"]);
+  assert.deepEqual(resolveSpokenMenuChoice("option two", options).matches, ["Beef Tacos — $9"]);
+  assert.deepEqual(resolveSpokenMenuChoice("crispy calamari", options).matches, ["Crispy Calamari — $14"]);
+  assert.equal(resolveSpokenMenuChoice("pepperoni pizza", options).status, "unmatched");
+  assert.deepEqual(resolveSpeechAlternatives(["crispy calorie", "crispy calamari"], options).matches, ["Crispy Calamari — $14"]);
   assert.deepEqual(matchSpokenMenuItems("cheese wine pairing", [{ name: "Cheese wine pairing", price: "$36" }], true), []);
   assert.equal(isAgeRestrictedDrinkChoice("House wine"), true);
   assert.equal(isAgeRestrictedDrinkChoice("Fresh lime soda"), false);
+});
+
+test("voice entry only inserts verified restaurant menu wording", async () => {
+  const appSource = await readFile(new URL("../app/table-choice-app.tsx", import.meta.url), "utf8");
+  assert.match(appSource, /recognition\.maxAlternatives = 5/);
+  assert.match(appSource, /resolveSpeechAlternatives\(transcripts, menuItems, true\)/);
+  assert.match(appSource, /Nothing was added/);
+  assert.match(appSource, /Description: \$\{item\.description\}/);
+  assert.doesNotMatch(appSource, /appendCourseValues\(course, matched\.length \? matched : \[transcript\]\)/);
 });
 
 test("finds a restaurant's linked menu and reads structured website menu data", async () => {

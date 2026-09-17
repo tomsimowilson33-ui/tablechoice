@@ -23,9 +23,9 @@ test("includes the complete TableChoice guest and organiser flows", async () => 
   assert.match(source, /Version 6\.5/);
   assert.match(source, /Return to review/);
   assert.match(source, /Stop listening/);
-  assert.match(source, /Read menu aloud/);
+  assert.match(source, /Read exact menu/);
   assert.match(source, /You are currently choosing your/);
-  assert.match(source, /matchSpokenMenuItems/);
+  assert.match(source, /resolveSpeechAlternatives/);
   assert.match(source, /setStepIndex\(eventCourses\(saved\.event\)\.length\)/);
   assert.match(source, /Personal links, QR codes and progress/);
   assert.doesNotMatch(source, /Demo ready|WILSON26|Wilson Party|Bartons Mill/);

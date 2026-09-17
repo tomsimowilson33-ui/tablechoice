@@ -14,7 +14,7 @@ import { MENU_COURSE_FIELDS, type EventMenu, type MealType, type MenuCourseKey, 
 import { bulletChoiceDraft, choiceTotal, isNoChoice, splitChoiceItems } from "@/lib/choices";
 import { menuItemValue, normalizeMenuItem, type MenuItem, type MenuOptions } from "@/lib/menu";
 import { createPasswordSalt, derivePasswordProof, PASSWORD_PROOF_ITERATIONS, PASSWORD_PROOF_VERSION } from "@/lib/password-proof";
-import { isAgeRestrictedDrinkChoice, matchSpokenMenuItems } from "@/lib/voice-menu";
+import { isAgeRestrictedDrinkChoice, resolveSpeechAlternatives, type VoiceMenuCandidate } from "@/lib/voice-menu";
 import { EVENT_RETENTION_DAYS } from "@/lib/site";
 
 type GuestOrder = { id: string; guestName: string; guestEmail: string | null; starter: string; main: string; dessert: string; hotDrink: string; dietaryNotes: string; updatedAt: number };
@@ -24,9 +24,12 @@ type Message = { type: "success" | "error"; text: string } | null;
 type SavedGuestEvent = { event: MenuEvent; guestName: string; guestEmail: string; starter: string; main: string; dessert: string; hotDrink: string; dietaryNotes: string; savedAt: number };
 type CreateState = { venueName: string; venueAddress: string; osmPlaceId: string; partyName: string; eventDate: string; responseDeadline: string; menuUrl: string; menus: EventMenu[]; mealType: "" | MealType; accessCode: string; brandColor: string; logoUrl: string; enabledCourses: MenuCourseKey[]; invitedGuestsText: string; restaurantEmail: string; starters: MenuItem[]; mains: MenuItem[]; desserts: MenuItem[]; hotDrinks: MenuItem[] };
 
-type SpeechResultLike = { isFinal?: boolean; 0?: { transcript?: string } };
-type RecognitionLike = { lang: string; interimResults: boolean; continuous: boolean; start: () => void; stop: () => void; abort?: () => void; onresult: ((event: { results: ArrayLike<SpeechResultLike> }) => void) | null; onend: (() => void) | null; onerror: ((event: { error?: string }) => void) | null };
+type SpeechAlternativeLike = { transcript?: string; confidence?: number };
+type SpeechResultLike = { isFinal?: boolean; length?: number; [index: number]: SpeechAlternativeLike | undefined };
+type RecognitionLike = { lang: string; interimResults: boolean; continuous: boolean; maxAlternatives?: number; start: () => void; stop: () => void; abort?: () => void; onresult: ((event: { results: ArrayLike<SpeechResultLike> }) => void) | null; onend: (() => void) | null; onerror: ((event: { error?: string }) => void) | null };
 type RecognitionConstructor = new () => RecognitionLike;
+type VoicePrompt = { course: MenuCourseKey; transcript: string; candidates: VoiceMenuCandidate[] };
+type SpeechProgress = { current: number; total: number; itemName: string };
 
 const ALL_COURSES: MenuCourseKey[] = ["starter", "main", "dessert", "hotDrink"];
 const COURSE_DETAILS: Record<MenuCourseKey, { label: string; shortLabel: string; prompt: string; placeholder: string; orderField: keyof Pick<GuestOrder, "starter" | "main" | "dessert" | "hotDrink"> }> = {
@@ -300,6 +303,9 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
   const [submitted, setSubmitted] = useState(false);
   const [listeningCourse, setListeningCourse] = useState<MenuCourseKey | null>(null);
   const [speakingCourse, setSpeakingCourse] = useState<MenuCourseKey | null>(null);
+  const [voiceFeedback, setVoiceFeedback] = useState<Message>(null);
+  const [voicePrompt, setVoicePrompt] = useState<VoicePrompt | null>(null);
+  const [speechProgress, setSpeechProgress] = useState<SpeechProgress | null>(null);
 
   useEffect(() => {
     onMealFlowChange(Boolean(event));
@@ -310,12 +316,15 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
   const [editingFromReview, setEditingFromReview] = useState(false);
   const recognitionRef = useRef<RecognitionLike | null>(null);
   const listeningCourseRef = useRef<MenuCourseKey | null>(null);
+  const speechRunRef = useRef(0);
+  const lastVoiceResultRef = useRef<{ key: string; at: number } | null>(null);
   const menuOptionsRequestRef = useRef<{ eventId: string; promise: Promise<MenuEvent> } | null>(null);
   const menuOptionsAttemptedRef = useRef(new Set<string>());
 
   useEffect(() => () => {
     recognitionRef.current?.abort?.();
     recognitionRef.current = null;
+    speechRunRef.current += 1;
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   }, []);
 
@@ -398,9 +407,7 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
   }
 
   function guestHome() {
-    stopListening();
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-    setSpeakingCourse(null);
+    resetVoiceAssistant();
     setEvent(null); setMessage(null); setSubmitted(false); setStepIndex(0); setEditingFromReview(false);
     window.history.replaceState({}, "", window.location.pathname);
   }
@@ -479,26 +486,34 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
     try { recognition?.stop(); } catch { recognition?.abort?.(); }
   }
 
-  function openCourseStep(index: number, fromReview = false) {
-    stopListening();
+  function stopSpeaking() {
+    speechRunRef.current += 1;
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     setSpeakingCourse(null);
+    setSpeechProgress(null);
+  }
+
+  function resetVoiceAssistant() {
+    stopListening();
+    stopSpeaking();
+    setVoicePrompt(null);
+    setVoiceFeedback(null);
+  }
+
+  function openCourseStep(index: number, fromReview = false) {
+    resetVoiceAssistant();
     setEditingFromReview((current) => current || fromReview || stepIndex === activeCourses.length);
     setStepIndex(index);
   }
 
   function openReviewStep() {
-    stopListening();
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-    setSpeakingCourse(null);
+    resetVoiceAssistant();
     setEditingFromReview(false);
     setStepIndex(activeCourses.length);
   }
 
   function finishCourseStep() {
-    stopListening();
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-    setSpeakingCourse(null);
+    resetVoiceAssistant();
     if (editingFromReview) {
       setEditingFromReview(false);
       setStepIndex(activeCourses.length);
@@ -509,64 +524,120 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
 
   async function readChoiceAloud(course: MenuCourseKey) {
     if (!event) return;
-    if (!("speechSynthesis" in window)) { setMessage({ type: "error", text: "Text-to-speech is not supported by this browser." }); return; }
-    if (speakingCourse === course) { window.speechSynthesis.cancel(); setSpeakingCourse(null); return; }
+    if (!("speechSynthesis" in window)) { setVoiceFeedback({ type: "error", text: "Read aloud is not supported by this browser. You can still view the exact menu beside the form." }); return; }
+    if (speakingCourse === course) { stopSpeaking(); setVoiceFeedback({ type: "success", text: "Menu reading stopped." }); return; }
     stopListening();
-    window.speechSynthesis.cancel();
-    setSpeakingCourse(course);
+    stopSpeaking();
+    setVoicePrompt(null);
+    setVoiceFeedback(null);
     const loaded = await ensureMenuOptions(event);
     const items = usableMenuItems(loaded, course);
     const section = COURSE_DETAILS[course].label.toLowerCase();
-    const phrases = [`You are currently choosing your ${section}.`];
-    if (items.length) {
-      phrases.push(`I found ${items.length} ${items.length === 1 ? "option" : "options"} for this section.`);
-      phrases.push(...items.map((item, index) => `Option ${index + 1}. ${item.name}${item.price ? `. Price ${item.price}` : ""}.`));
-    } else {
-      phrases.push(`I could not reliably detect a list of ${section} options. Please use the original restaurant menu shown beside the form.`);
+    if (!items.length) {
+      setVoiceFeedback({ type: "error", text: `I could not safely detect exact ${section} options from the attached menu, so nothing was read. Use the original menu beside the form or ask the organiser to attach a clearer menu.` });
+      return;
     }
-    phrases.forEach((phrase, index) => {
-      const utterance = new SpeechSynthesisUtterance(phrase);
+
+    const phrases = [
+      { text: `You are currently choosing your ${section}. I found ${items.length} exact ${items.length === 1 ? "option" : "options"} in the attached restaurant menu.`, itemIndex: -1, itemName: "" },
+      ...items.map((item, index) => ({
+        text: `Option ${index + 1}. ${item.name}.${item.description ? ` Description: ${item.description}.` : ""}${item.dietary?.length ? ` Dietary information: ${item.dietary.join(", ")}.` : ""}${item.price ? ` Price: ${item.price}.` : ""}`,
+        itemIndex: index,
+        itemName: item.name,
+      })),
+      { text: `That is the end of the ${section} options. To choose by voice, press Speak menu choice and say the exact item name or an option number.`, itemIndex: -1, itemName: "" },
+    ];
+    const synthesis = window.speechSynthesis;
+    const preferredVoice = synthesis.getVoices().find((voice) => voice.lang.toLowerCase() === "en-au" && voice.localService)
+      ?? synthesis.getVoices().find((voice) => voice.lang.toLowerCase() === "en-au")
+      ?? synthesis.getVoices().find((voice) => voice.lang.toLowerCase().startsWith("en-") && voice.localService)
+      ?? synthesis.getVoices().find((voice) => voice.lang.toLowerCase().startsWith("en"));
+    const run = speechRunRef.current + 1;
+    speechRunRef.current = run;
+    setSpeakingCourse(course);
+    setVoiceFeedback({ type: "success", text: `Reading the exact ${section} options from the attached menu. Press Stop reading at any time.` });
+
+    const speakPhrase = (index: number) => {
+      if (speechRunRef.current !== run || index >= phrases.length) {
+        if (speechRunRef.current === run) { setSpeakingCourse(null); setSpeechProgress(null); }
+        return;
+      }
+      const phrase = phrases[index];
+      const utterance = new SpeechSynthesisUtterance(phrase.text);
       utterance.lang = "en-AU";
-      utterance.rate = 0.92;
-      if (index === phrases.length - 1) utterance.onend = () => setSpeakingCourse(null);
-      utterance.onerror = () => setSpeakingCourse(null);
-      window.speechSynthesis.speak(utterance);
-    });
+      utterance.rate = 0.9;
+      utterance.pitch = 1;
+      if (preferredVoice) utterance.voice = preferredVoice;
+      utterance.onstart = () => {
+        if (speechRunRef.current !== run) return;
+        setSpeechProgress(phrase.itemIndex >= 0 ? { current: phrase.itemIndex + 1, total: items.length, itemName: phrase.itemName } : null);
+      };
+      utterance.onend = () => speakPhrase(index + 1);
+      utterance.onerror = () => {
+        if (speechRunRef.current !== run) return;
+        stopSpeaking();
+        setVoiceFeedback({ type: "error", text: "Menu reading was interrupted by the browser. Press Read exact menu to start again." });
+      };
+      synthesis.speak(utterance);
+    };
+    window.setTimeout(() => speakPhrase(0), 80);
   }
 
   async function dictateChoice(course: MenuCourseKey) {
     if (!event) return;
     if (listeningCourse === course && recognitionRef.current) { stopListening(); return; }
     stopListening();
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-    setSpeakingCourse(null);
+    stopSpeaking();
+    setVoicePrompt(null);
+    setVoiceFeedback(null);
     const loaded = await ensureMenuOptions(event);
+    const menuItems = usableMenuItems(loaded, course);
+    if (!menuItems.length) {
+      setVoiceFeedback({ type: "error", text: `Voice selection needs verified ${COURSE_DETAILS[course].label.toLowerCase()} items. I could not detect any exact choices from the attached menu, so voice entry was not started.` });
+      return;
+    }
     const speechWindow = window as typeof window & { SpeechRecognition?: RecognitionConstructor; webkitSpeechRecognition?: RecognitionConstructor };
     const Constructor = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
-    if (!Constructor) { setMessage({ type: "error", text: "Voice typing is not supported here. Try Safari or Chrome, or type the item instead." }); return; }
+    if (!Constructor) { setVoiceFeedback({ type: "error", text: "Voice selection is not supported by this browser. Try the latest Chrome or Safari, or tap an exact menu item manually." }); return; }
     const recognition = new Constructor();
-    recognition.lang = "en-AU"; recognition.interimResults = false; recognition.continuous = true;
+    recognition.lang = "en-AU"; recognition.interimResults = false; recognition.continuous = true; recognition.maxAlternatives = 5;
     recognition.onresult = (speechEvent) => {
-      const transcript = Array.from(speechEvent.results).filter((result) => result.isFinal !== false).map((result) => result[0]?.transcript ?? "").join(" ").trim();
-      if (transcript) {
-        if (/^(?:none|nothing|no choice|skip this)(?: please)?[.!]?$/i.test(transcript)) {
+      const finalResults = Array.from(speechEvent.results).filter((result) => result.isFinal !== false);
+      const transcripts = finalResults.flatMap((result) => Array.from({ length: Math.min(result.length ?? 1, 5) }, (_, index) => result[index]?.transcript?.trim() ?? "").filter(Boolean));
+      if (transcripts.length) {
+        const noneTranscript = transcripts.find((transcript) => /^(?:none|nothing|no choice|skip this)(?: please)?[.!]?$/i.test(transcript));
+        if (noneTranscript) {
           setCourseValue(course, "None");
-          setMessage({ type: "success", text: `None selected for ${COURSE_DETAILS[course].label.toLowerCase()}.` });
+          setVoicePrompt(null);
+          setVoiceFeedback({ type: "success", text: `None selected for ${COURSE_DETAILS[course].label.toLowerCase()}.` });
           return;
         }
-        if (isAgeRestrictedDrinkChoice(transcript)) {
-          setMessage({ type: "error", text: "Voice selection is limited to choices that are suitable for all ages. Choose another listed option." });
+
+        const resolution = resolveSpeechAlternatives(transcripts, menuItems, true);
+        const duplicateKey = `${course}:${resolution.transcript.toLowerCase()}:${resolution.matches.join("|").toLowerCase()}`;
+        const now = Date.now();
+        if (lastVoiceResultRef.current?.key === duplicateKey && now - lastVoiceResultRef.current.at < 1800) return;
+        lastVoiceResultRef.current = { key: duplicateKey, at: now };
+
+        if (resolution.status === "matched") {
+          appendCourseValues(course, resolution.matches);
+          setVoicePrompt(null);
+          setVoiceFeedback({ type: "success", text: `${resolution.matches.length === 1 ? "Added" : `Added ${resolution.matches.length} items`}: ${resolution.matches.join(", ")}. This uses the exact restaurant menu wording.` });
           return;
         }
-        const matched = matchSpokenMenuItems(transcript, usableMenuItems(loaded, course), true);
-        appendCourseValues(course, matched.length ? matched : [transcript]);
-        setMessage({ type: "success", text: matched.length ? `${matched.length} menu ${matched.length === 1 ? "choice" : "choices"} added to your ${COURSE_DETAILS[course].label.toLowerCase()}.` : `“${transcript}” was added. Check that it matches the menu wording.` });
+        if (resolution.status === "ambiguous") {
+          setVoicePrompt({ course, transcript: resolution.transcript, candidates: resolution.candidates });
+          setVoiceFeedback({ type: "error", text: `I heard “${resolution.transcript}”, but more than one menu item sounds similar. Nothing was added yet. Choose the exact item below.` });
+          return;
+        }
+        setVoicePrompt(null);
+        setVoiceFeedback({ type: "error", text: `I heard “${resolution.transcript}”, but it did not confidently match an exact ${COURSE_DETAILS[course].label.toLowerCase()} item. Nothing was added. Try the full item name or say its option number.` });
       }
     };
     recognition.onerror = (speechError) => {
       if (speechError.error === "no-speech" || speechError.error === "aborted") return;
       recognitionRef.current = null; listeningCourseRef.current = null; setListeningCourse(null);
-      setMessage({ type: "error", text: speechError.error === "not-allowed" || speechError.error === "service-not-allowed" ? "Microphone access was blocked. Allow microphone access for TableChoice, then try again." : "Voice listening stopped unexpectedly. Click the button to try again or type the item." });
+      setVoiceFeedback({ type: "error", text: speechError.error === "not-allowed" || speechError.error === "service-not-allowed" ? "Microphone access was blocked. Allow microphone access for TableChoice, then press Speak menu choice again." : speechError.error === "network" ? "The browser speech service could not connect. Check your internet connection and try again." : "Voice listening stopped unexpectedly. Press the button to try again or choose an item manually." });
     };
     recognition.onend = () => {
       if (recognitionRef.current !== recognition || listeningCourseRef.current !== course) return;
@@ -579,8 +650,14 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
     recognitionRef.current = recognition;
     listeningCourseRef.current = course;
     setListeningCourse(course);
-    setMessage(null);
-    try { recognition.start(); } catch { stopListening(); setMessage({ type: "error", text: "The microphone could not start. Check the browser permission and try again." }); }
+    setVoiceFeedback({ type: "success", text: `Listening for an exact ${COURSE_DETAILS[course].label.toLowerCase()} menu item. Say its full name or say “option” followed by its number.` });
+    try { recognition.start(); } catch { stopListening(); setVoiceFeedback({ type: "error", text: "The microphone could not start. Check the browser permission and try again." }); }
+  }
+
+  function chooseVoiceCandidate(course: MenuCourseKey, candidate: VoiceMenuCandidate) {
+    appendCourseValues(course, [candidate.value]);
+    setVoicePrompt(null);
+    setVoiceFeedback({ type: "success", text: `Added ${candidate.value} using the exact restaurant menu wording.` });
   }
 
   const allChoicesComplete = activeCourses.every((course) => hasChoice(courseValue(course)));
@@ -613,7 +690,7 @@ function GuestFlow({ onMealFlowChange }: { onMealFlowChange: (active: boolean) =
             <p className="eyebrow">{COURSE_DETAILS[currentCourse].label}</p>
             <h3>{COURSE_DETAILS[currentCourse].prompt}</h3>
             <p>Look at the original menu beside this form. Add each item on its own line, or select <strong>None</strong> if you do not want one.</p>
-            <div className="field-stack choice-editor"><Label htmlFor={`choice-${currentCourse}`}>Your {COURSE_DETAILS[currentCourse].label.toLowerCase()}</Label><Textarea id={`choice-${currentCourse}`} value={isNoChoice(courseValue(currentCourse)) ? "" : bulletChoiceDraft(courseValue(currentCourse))} onChange={(e) => setCourseValue(currentCourse, bulletChoiceDraft(e.target.value))} placeholder={`- ${COURSE_DETAILS[currentCourse].placeholder}\n- Add another choice on a new line`} rows={5} maxLength={800} /><p className="field-help">Every new line becomes a separate restaurant item. The dash is added automatically.</p><div className="voice-actions"><Button type="button" variant="outline" className={listeningCourse === currentCourse ? "listening" : ""} aria-pressed={listeningCourse === currentCourse} onClick={() => void dictateChoice(currentCourse)} disabled={detectingMenuOptions}><Mic />{detectingMenuOptions ? "Checking menu…" : listeningCourse === currentCourse ? "Stop listening" : "Voice choices"}</Button><Button type="button" variant="outline" aria-pressed={speakingCourse === currentCourse} onClick={() => void readChoiceAloud(currentCourse)} disabled={detectingMenuOptions}><Volume2 />{speakingCourse === currentCourse ? "Stop reading" : "Read menu aloud"}</Button></div>{listeningCourse === currentCourse && <p className="voice-listening-status" role="status"><span />Listening for your {COURSE_DETAILS[currentCourse].label.toLowerCase()} choices. Click <strong>Stop listening</strong> when finished.</p>}</div>
+            <div className="field-stack choice-editor"><Label htmlFor={`choice-${currentCourse}`}>Your {COURSE_DETAILS[currentCourse].label.toLowerCase()}</Label><Textarea id={`choice-${currentCourse}`} value={isNoChoice(courseValue(currentCourse)) ? "" : bulletChoiceDraft(courseValue(currentCourse))} onChange={(e) => setCourseValue(currentCourse, bulletChoiceDraft(e.target.value))} placeholder={`- ${COURSE_DETAILS[currentCourse].placeholder}\n- Add another choice on a new line`} rows={5} maxLength={800} /><p className="field-help">Every new line becomes a separate restaurant item. The dash is added automatically.</p><div className="voice-actions"><Button type="button" variant="outline" className={listeningCourse === currentCourse ? "listening" : ""} aria-pressed={listeningCourse === currentCourse} onClick={() => void dictateChoice(currentCourse)} disabled={detectingMenuOptions}><Mic />{detectingMenuOptions ? "Checking menu…" : listeningCourse === currentCourse ? "Stop listening" : "Speak menu choice"}</Button><Button type="button" variant="outline" aria-pressed={speakingCourse === currentCourse} onClick={() => void readChoiceAloud(currentCourse)} disabled={detectingMenuOptions}><Volume2 />{speakingCourse === currentCourse ? "Stop reading" : "Read exact menu"}</Button></div>{listeningCourse === currentCourse && <p className="voice-listening-status" role="status"><span />Listening continuously for exact {COURSE_DETAILS[currentCourse].label.toLowerCase()} items. Click <strong>Stop listening</strong> when finished.</p>}{speechProgress && speakingCourse === currentCourse && <p className="voice-reading-status" role="status"><Volume2 size={16} />Reading {speechProgress.current} of {speechProgress.total}: <strong>{speechProgress.itemName}</strong></p>}<StatusMessage message={voiceFeedback} />{voicePrompt?.course === currentCourse && <div className="voice-match-panel" role="group" aria-label="Choose the exact menu item"><div><strong>Which menu item did you mean?</strong><span>Heard: “{voicePrompt.transcript}”</span></div>{voicePrompt.candidates.map((candidate) => <button type="button" key={candidate.value} onClick={() => chooseVoiceCandidate(currentCourse, candidate)}><span><strong>{candidate.item.name}</strong>{candidate.item.description && <small>{candidate.item.description}</small>}</span>{candidate.item.price && <em>{candidate.item.price}</em>}</button>)}<button type="button" className="voice-match-cancel" onClick={() => { setVoicePrompt(null); setVoiceFeedback(null); }}>None of these</button></div>}</div>
             <button type="button" className={`none-choice ${courseValue(currentCourse) === "None" ? "selected" : ""}`} aria-pressed={courseValue(currentCourse) === "None"} onClick={() => setCourseValue(currentCourse, "None")}><CircleSlash2 size={19} /><span><strong>None for this section</strong><small>Select this if you do not want a {COURSE_DETAILS[currentCourse].label.toLowerCase()}.</small></span>{courseValue(currentCourse) === "None" && <Check size={18} />}</button>
             <div className="wizard-actions">{editingFromReview ? <Button type="button" variant="outline" onClick={openReviewStep}><ChevronLeft />Review</Button> : stepIndex > 0 ? <Button type="button" variant="outline" onClick={() => openCourseStep(stepIndex - 1)}><ChevronLeft />Back</Button> : <span />}<Button type="button" className="primary-button" onClick={finishCourseStep} disabled={!hasChoice(courseValue(currentCourse))}>{editingFromReview ? "Return to review" : "Next"} <ChevronRight /></Button></div>
           </div> : <div className="course-choice-step review-step">
